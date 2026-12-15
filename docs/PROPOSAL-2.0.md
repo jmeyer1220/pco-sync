@@ -4,6 +4,18 @@ Status: **proposal only.** No code written, nothing on any site, nothing pushed.
 
 ---
 
+## Decisions (Jonathan, 2026-12-15): these override the rest of this document
+
+1. **What hurts:** "all of it". Build all phases; no single priority.
+2. **Groups use the church's own language.** Inclusion rules and site filters are config-driven from that church's PCO **tag groups** and **group types**: the admin lists them from the API; the site owner picks which tag groups (and/or group types) become site filter taxonomies; PCO names are kept as term names, with an optional label override per taxonomy and per term. **No hard-coded enrollment rule.** "Enrollment open" and "Visible in the public Church Center directory" are optional inclusion rules (off unless chosen), alongside include/exclude by group type and by tag. The Legacy preset turns "enrollment open" on, so harvest.church behaves as today.
+3. **Events:** rolling window, configurable **3 to 6 months, default 6** (min 3, max 6; a `pco_sync/event_window_months_max` filter can override the cap).
+4. **Webhooks are the primary trigger.** A verified delivery never imports inline: it queues a debounced delta sync (one Action Scheduler action, coalesced for about 60 s). The scheduled run becomes a **reconcile safety net** (default every 6 hours; full window scan daily) that catches missed or failed deliveries. The Connection screen shows webhook health (last delivery, last signature failure).
+5. **Kit:** yes to adding the password field and PHP helpers to artspeak-admin-ui (Phase 0).
+
+Approved: build locally (Phases 0 and 1, Phase 2 with mocked PCO data). No pushes, merges, or site changes without a separate go.
+
+---
+
 ## 1. Why it hurts now (from the code)
 
 1. **One 1,400-line class does everything**: HTTP, paging, mapping, saving, tags, cleanup, settings page, webhook. Every fix touches everything, so every change is risky.
@@ -36,7 +48,7 @@ Status: **proposal only.** No code written, nothing on any site, nothing pushed.
 | `Store\Cleanup` | 1.0.1 guards kept (abort on failed/empty list or >50% removal, trash never delete, only plugin-owned posts) and extended to event instances (ended, canceled, or gone from the window). |
 | `Sync\Runner` | One run = fetch, map, upsert in batches, cleanup, log. Holds a lock (option with expiry) so runs never overlap. Supports `dry_run` (writes nothing, returns the plan as a diff). |
 | `Sync\Scheduler` | One recurring Action Scheduler action (`as_schedule_recurring_action`) at the chosen interval; reschedules on save; cleared on deactivate. Server cron can call WP-CLI instead. |
-| `Webhook\Controller` | Same REST route; HMAC check unchanged; answers 200 immediately and enqueues one debounced "sync this group/instance soon" job. Never imports inline. |
+| `Webhook\Controller` | Same REST route; HMAC check unchanged; **primary trigger**: answers 200 immediately and enqueues one debounced delta sync (coalesced about 60 s). Never imports inline. Records last delivery for the health display. |
 | `Log\RunLog` | Table `{prefix}pco_sync_runs` (started, finished, trigger, status, created/updated/unchanged/trashed/skipped counts, api_calls, errors JSON). Keeps 90 days. |
 | `Cli\Command` | `wp pco sync [--kind=groups|events] [--dry-run] [--verbose]`, `wp pco status`, `wp pco test-connection`, `wp pco profile export|import`. |
 | `Admin\*` | Screens on the ArtSpeak UI kit (section 4). |
@@ -86,16 +98,21 @@ All site differences become one settings object (`pco_sync_profile` option, expo
     "enabled": true,
     "post_type": "ak_group",
     "match": { "meta": "ak_source_id", "system_meta": "ak_source_system", "system": "planning_center" },
-    "filter": { "enrollment_status": ["open"], "visibility": ["public"] },
+    "include": { "rules": [], "group_types": [], "tags_any": [], "tags_none": [] },
+    "optional_rules_available": ["enrollment_open", "visibility_public"],
     "status_on_create": "publish", "status_on_update": "keep",
     "fields": {
       "post_title": "name", "post_content": "description",
       "ak_source_url": "public_church_center_web_url",
       "ak_group_schedule": "schedule", "ak_group_image": "header_image.medium"
     },
-    "taxonomies": { "tag_group:Campus": "ak_campus", "tag_group:Audience": "ak_audience", "group_type": "ak_group_type" }
+    "filters": [
+      { "source": "tag_group:12", "pco_name": "Campus", "taxonomy": "ak_campus", "label": null },
+      { "source": "tag_group:15", "pco_name": "Life Stage", "taxonomy": "group_life_stage", "label": "Season of life", "term_labels": { "Young Adults": "20s & 30s" } },
+      { "source": "group_type", "taxonomy": "ak_group_type", "label": null }
+    ]
   },
-  "events": { "enabled": true, "post_type": "ak_event", "window_days": 120, "...": "..." }
+  "events": { "enabled": true, "post_type": "ak_event", "window_months": 6, "...": "..." }
 }
 ```
 (Field names above are illustrative; the real ak_group/ak_event names come from the AK Church Content ACF JSON and are **unverified**.)
@@ -126,9 +143,9 @@ Transforms are a short fixed list (`site_time`, `date`, `bool01`, `html`, `plain
 |---|---|---|
 | **Overview** (default) | Last run (time, trigger, status pill), counts created/updated/unchanged/trashed, API calls, next scheduled run, errors as findings; **Sync now** and **Preview changes (dry run)**. Empty state with setup checklist when not connected. | Panel, Section, `.asp-table`, `.asp-pill`, `.asp-finding`, `.asp-btn`, `.asp-progress`, `.asp-empty` |
 | **Connection** | App ID, Secret (masked, never echoed), webhook secret (masked), "Use wp-config constants" note when `PCO_SYNC_APP_ID`/`PCO_SYNC_SECRET` are defined (fields then read-only), **Test connection** (calls `/groups/v2` and `/calendar/v2`, shows org name, version pins, rate-limit headroom), webhook URL to copy. | FieldGroup, TextField (password after kit PR), `.asp-btn--quiet`, `.asp-pill` |
-| **What to sync** | Toggles for Groups and Events; group filters (enrollment open, visibility); event filters (visible in Church Center, approved, window days); preset picker. | ToggleField, SelectField, `.asp-choice` |
+| **What to sync** | Toggles for Groups and Events; group inclusion rules built from this church's PCO group types and tags, plus optional "enrollment open" and "public in Church Center" rules; a "Site filters" list of the church's tag groups (pick which become taxonomies, keep PCO names, optional label overrides); event filters (visible in Church Center, approved, window 3 to 6 months, default 6); preset picker. | ToggleField, SelectField, `.asp-choice` |
 | **Mapping** | Per kind: post type, match key, field rows (PCO attribute to WP field, populated from ACF field groups of that post type when ACF is active), tag group to taxonomy rows; Export/Import profile JSON. | Section, `.asp-rule` rows with `.asp-rule__fields`, SelectField, TextField |
-| **Schedule & cleanup** | Interval (off/15 min/hourly/twice daily/daily), "server cron" hint with the WP-CLI line, cleanup mode (off / trash missing), max-removal guard, event grace period. Turning cleanup on opens a confirm dialog. | SelectField, ToggleField, `.asp-btn--danger` + `.asp-choice.is-danger` |
+| **Schedule & cleanup** | Webhook status (primary trigger) and reconcile interval (off / hourly / every 6 h, default / daily), "server cron" hint with the WP-CLI line, cleanup mode (off / trash missing), max-removal guard, event grace period. Turning cleanup on opens a confirm dialog. | SelectField, ToggleField, `.asp-btn--danger` + `.asp-choice.is-danger` |
 | **Activity** | Run table (last 90 days), click a run for its item list; dry-run diffs shown per post. | `.asp-table`, `.asp-diff`, `.asp-toolbar`, `.asp-search` |
 
 The five buttons go away: taxonomies are created on demand from the mapping, tags come with each run, events are a toggle.
@@ -179,12 +196,10 @@ Phases 1 to 3 are usable from WP-CLI before the new admin exists; Phase 4 can st
 
 ## 6. Open questions for Jonathan
 
-1. **What hurts most** today: setup, speed, things not updating, or not knowing if it ran? (Sets which phase ships first.)
-2. **Which groups belong on the website:** only open-enrollment (today's rule), or by Church Center visibility (public), or both?
-3. **Events:** should harvest.church and Living Springs import events from PCO Calendar at all, and how far ahead (default proposed: 120 days)?
-4. **Freshness:** is hourly enough, or do you want webhooks for near-instant updates? Webhooks need one PCO subscription per event name, created under the token's user.
-5. **Kit:** OK to add the password field and small PHP helpers to artspeak-admin-ui first (Phase 0)?
-6. **Living Springs fields:** confirm the ak_group / ak_event ACF field names (AK Church Content export), or OK me to read them in wp-admin.
+Answered 2026-12-15 (see Decisions at the top): 1 what hurts, 2 groups, 3 events window, 4 webhooks, 5 kit.
+
+Still open:
+6. **Living Springs fields:** the ak_group / ak_event ACF field names. No AK Church Content or haven-design-system ACF JSON for ak_group / ak_event exists on the shared box (checked 2026-12-15; only the CPT names are recorded in plugins/_notes/living-springs-youtube-pco-recon-2026-12-15.md). A separate read of the live wp-admin is underway.
 7. **Credentials on WP Engine:** OK to support (and prefer) wp-config constants for the PCO token instead of the database?
 
 Naming (optional): keep the `pco-sync` slug for a clean upgrade, but rename the display name to **"ChurchWorks – Planning Center"** to match churchworks-sermons.
