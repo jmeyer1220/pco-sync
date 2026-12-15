@@ -31,7 +31,7 @@ final class Upserter {
       'no_found_rows' => true,
       'meta_query' => array_merge([
         ['key' => $this->settings->source_id_key($kind), 'value' => $source_id],
-      ], $this->settings->source_system_clauses()),
+      ], $this->settings->source_system_clauses($kind)),
     ]);
     return $posts ? (int) $posts[0] : 0;
   }
@@ -55,7 +55,7 @@ final class Upserter {
 
     if ($post_id) {
       // ak_sync_lock stops the sync from touching a post that was edited by hand
-      if ($source_meta && get_post_meta($post_id, 'ak_sync_lock', true)) {
+      if ($source_meta && get_post_meta($post_id, $this->settings->prov_key($kind, 'ak_sync_lock'), true)) {
         error_log("Planning Center Importer: Post {$post_id} is locked (ak_sync_lock). Skipping {$kind} item {$source_id}.");
         return 0;
       }
@@ -77,13 +77,16 @@ final class Upserter {
       if ($result && !is_wp_error($result)) {
         update_post_meta($result, $this->settings->source_id_key($kind), $source_id);
         if ($source_meta) {
-          update_post_meta($result, 'ak_source_system', $this->settings->source_system());
+          update_post_meta($result, $this->settings->prov_key($kind, 'ak_source_system'), $this->settings->source_system());
         }
       }
     }
 
     if (!$result || is_wp_error($result)) {
       error_log("Planning Center Importer: Could not save {$kind} item {$source_id}.");
+      if ($post_id && $source_meta) {
+        update_post_meta($post_id, $this->settings->prov_key($kind, 'ak_sync_status'), 'error');
+      }
       return 0;
     }
     return (int) $result;
@@ -110,11 +113,12 @@ final class Upserter {
     }
   }
 
-  // Source fields shared by groups and events in source-meta mode.
-  public function write_source_fields(int $post_id, $source_url): void {
-    update_post_meta($post_id, 'ak_source_system', $this->settings->source_system());
-    $this->write_field($post_id, 'ak_source_url', (string) $source_url);
-    $this->write_field($post_id, 'ak_synced_at', current_time('mysql'));
+  // AK Provenance fields after a successful write (source-meta mode). Status values: '' | ok | error | stale.
+  public function write_source_fields(string $kind, int $post_id, $source_url): void {
+    update_post_meta($post_id, $this->settings->prov_key($kind, 'ak_source_system'), $this->settings->source_system());
+    $this->write_field($post_id, $this->settings->prov_key($kind, 'ak_source_url'), (string) $source_url);
+    $this->write_field($post_id, $this->settings->prov_key($kind, 'ak_synced_at'), current_time('mysql'));
+    $this->write_field($post_id, $this->settings->prov_key($kind, 'ak_sync_status'), 'ok');
   }
 
   // Webhook "destroyed": trash the posts that carry exactly this id (an event id covers all its instances).
@@ -130,7 +134,7 @@ final class Upserter {
       'fields' => 'ids',
       'meta_query' => array_merge([
         ['key' => $this->settings->destroy_key($kind), 'value' => $source_id],
-      ], $this->settings->source_system_clauses()),
+      ], $this->settings->source_system_clauses($kind)),
     ]);
     foreach ($post_ids as $post_id) {
       wp_trash_post($post_id);

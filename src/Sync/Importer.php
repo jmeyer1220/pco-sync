@@ -93,7 +93,7 @@ final class Importer {
     $this->tags->assign_group_tags($group_id, $post_id);
 
     if ($this->settings->use_source_meta()) {
-      $this->upserter->write_source_fields($post_id, GroupMapper::source_url($item));
+      $this->upserter->write_source_fields('groups', $post_id, GroupMapper::source_url($item));
       $this->upserter->write_fields($post_id, GroupMapper::field_map_values($this->settings->group_field_map(), $item['attributes'] ?? []));
       return;
     }
@@ -147,7 +147,11 @@ final class Importer {
 
     if ($this->settings->use_source_meta()) {
       $this->upserter->write_fields($post_id, EventMapper::ak_instance_fields($attributes, $start, $end));
-      $this->upserter->write_source_fields($post_id, $attributes['church_center_url'] ?? '');
+      // Event.registration_url is listed in the Calendar API reference; written only when PCO has one.
+      if (($event_meta['sign-up-form--link'] ?? '') !== '') {
+        $this->upserter->write_field($post_id, 'ak_event_registration_url', (string) $event_meta['sign-up-form--link']);
+      }
+      $this->upserter->write_source_fields('events', $post_id, $attributes['church_center_url'] ?? '');
     } else {
       $this->upserter->write_meta($post_id, EventMapper::legacy_instance_meta($instance_id, $start, $end, $event_meta));
     }

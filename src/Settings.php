@@ -8,8 +8,13 @@ if (!defined('ABSPATH')) exit;
 final class Settings {
   const OPTION = 'planning_center_settings';
 
-  // Value of ak_source_system on posts this plugin imports (AK Church Content mode).
-  const SOURCE_SYSTEM = 'planning_center';
+  // Value of ak_source_system on posts this plugin imports (AK Church Content mode). The live AK Provenance
+  // select offers manual, pco, ccb, ministry_platform (Living Springs wp-admin, 2026-12-15).
+  const SOURCE_SYSTEM = 'pco';
+
+  // AK Church Content group map used when source-meta mode is on and no map is saved (Group Details fields).
+  const AK_GROUP_FIELD_MAP = "schedule=ak_group_meeting_cadence
+public_church_center_web_url=ak_group_signup_url";
 
   // Defaults keep the original harvest.church behaviour (Legacy).
   const DEFAULTS = [
@@ -18,6 +23,11 @@ final class Settings {
     'use_source_meta' => 0,
     'import_events' => 0,
     'group_field_map' => '',
+    'source_system_value' => self::SOURCE_SYSTEM,
+    // AK Provenance is an ACF clone; with "prefix field names" on, keys become e.g. ak_group_provenance_ak_source_id.
+    // UNVERIFIED on Living Springs, so the prefix is a setting (empty = plain ak_source_id).
+    'group_provenance_prefix' => '',
+    'event_provenance_prefix' => '',
   ];
 
   // The option exactly as saved (secrets included). Empty array when unset or malformed.
@@ -74,23 +84,30 @@ final class Settings {
   }
 
   public function source_system(): string {
-    return self::SOURCE_SYSTEM;
+    $value = sanitize_key((string) ($this->all()['source_system_value'] ?? ''));
+    return $value !== '' ? $value : self::SOURCE_SYSTEM;
+  }
+
+  // Provenance meta key for a kind: optional clone prefix + field name (ak_source_id, ak_sync_lock, ...).
+  public function prov_key(string $kind, string $field): string {
+    $prefix = sanitize_key((string) ($this->all()[$kind === 'groups' ? 'group_provenance_prefix' : 'event_provenance_prefix'] ?? ''));
+    return $prefix . $field;
   }
 
   // Meta key that holds the Planning Center id used to find an existing post (idempotency key).
   public function source_id_key(string $kind): string {
     if ($this->use_source_meta()) {
-      return 'ak_source_id';
+      return $this->prov_key($kind, 'ak_source_id');
     }
     return $kind === 'groups' ? 'groups-id' : 'instance-id';
   }
 
   // Extra meta_query clause that limits matches to posts imported from Planning Center (source-meta mode only).
-  public function source_system_clauses(): array {
+  public function source_system_clauses(string $kind = 'groups'): array {
     if (!$this->use_source_meta()) {
       return [];
     }
-    return [['key' => 'ak_source_system', 'value' => $this->source_system()]];
+    return [['key' => $this->prov_key($kind, 'ak_source_system'), 'value' => $this->source_system()]];
   }
 
   // Meta key that holds the Planning Center event id on an event instance post.
@@ -101,13 +118,17 @@ final class Settings {
   // Meta key a webhook "destroyed" delivery matches on.
   public function destroy_key(string $kind): string {
     if ($kind === 'groups') {
-      return $this->use_source_meta() ? 'ak_source_id' : 'group-id';
+      return $this->use_source_meta() ? $this->prov_key('groups', 'ak_source_id') : 'group-id';
     }
     return $this->event_id_key();
   }
 
   public function group_field_map(): string {
-    return (string) ($this->all()['group_field_map'] ?? '');
+    $map = (string) ($this->all()['group_field_map'] ?? '');
+    if (trim($map) === '' && $this->use_source_meta()) {
+      return self::AK_GROUP_FIELD_MAP;
+    }
+    return $map;
   }
 
   // Optional X-PCO-API-Version pins, per app ('groups' => 'YYYY-MM-DD'). Empty = PCO's per-app default (1.x behaviour).
@@ -140,6 +161,11 @@ final class Settings {
     $clean['group_post_type'] = $group_post_type !== '' ? $group_post_type : 'groups';
     $clean['event_post_type'] = $event_post_type !== '' ? $event_post_type : 'events';
     $clean['group_field_map'] = sanitize_textarea_field((string) ($input['group_field_map'] ?? ''));
+    foreach (['source_system_value', 'group_provenance_prefix', 'event_provenance_prefix'] as $key) {
+      if (array_key_exists($key, $input)) {
+        $clean[$key] = sanitize_key((string) $input[$key]);
+      }
+    }
 
     return $clean;
   }

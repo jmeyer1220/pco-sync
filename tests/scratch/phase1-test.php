@@ -46,7 +46,7 @@ $gp = array_values(array_diff(t_posts('ak_group'), [$manual]));
 ok('LS: one ak_group post after two imports (idempotent on source id)', count($gp) === 1);
 $g = $gp[0];
 ok('LS: nothing written to the legacy groups type', count(t_posts('groups')) === 0);
-ok('LS: ak_source_system and ak_source_id written', get_post_meta($g, 'ak_source_system', true) === 'planning_center' && get_post_meta($g, 'ak_source_id', true) === '101');
+ok('LS: ak_source_system and ak_source_id written', get_post_meta($g, 'ak_source_system', true) === 'pco' && get_post_meta($g, 'ak_source_id', true) === '101');
 ok('LS: ak_source_url and ak_synced_at written', get_post_meta($g, 'ak_source_url', true) === 'https://church.example/groups/101' && preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/', (string) get_post_meta($g, 'ak_synced_at', true)) === 1);
 ok('LS: legacy meta keys are not written', get_post_meta($g, 'group-id', true) === '' && get_post_meta($g, 'groups-id', true) === '' && get_post_meta($g, 'contact-email', true) === '');
 ok('LS: group field map writes mapped attributes (dot path too)', get_post_meta($g, 'ak_group_contact', true) === 'g@example.org' && get_post_meta($g, 'ak_group_image', true) === 'https://img.example/101.jpg' && get_post_meta($g, 'ak_group_size', true) == 4);
@@ -90,7 +90,7 @@ ok('LS: new group_* taxonomy attaches to ak_group', $slug === 'group_zeta-tags' 
 // cleanup only touches planning_center posts
 t_reset(); t_settings($LS); t_routes($no_tags);
 $mk = function($sys, $id) { $p = wp_insert_post(['post_type' => 'ak_group', 'post_title' => "$sys-$id", 'post_status' => 'publish']); update_post_meta($p, 'ak_source_system', $sys); update_post_meta($p, 'ak_source_id', (string) $id); return $p; };
-$pc = [$mk('planning_center', 1), $mk('planning_center', 2), $mk('planning_center', 3), $mk('planning_center', 4), $mk('planning_center', 5)];
+$pc = [$mk('pco', 1), $mk('pco', 2), $mk('pco', 3), $mk('pco', 4), $mk('pco', 5)];
 $ccb = [$mk('ccb', 1), $mk('ccb', 2), $mk('ccb', 99)];
 $hand = wp_insert_post(['post_type' => 'ak_group', 'post_title' => 'Hand', 'post_status' => 'publish']);
 t_routes(['~groups/v2/groups~' => ['body' => ['data' => [['id' => '1'], ['id' => '2'], ['id' => '3'], ['id' => '4']], 'links' => []]]]);
@@ -125,7 +125,7 @@ $ev = ['id' => '77', 'attributes' => ['name' => 'Serve day', 'approval_status' =
 $imp->import_single_event($ev); $imp->import_single_event($ev);
 $ep = t_posts('ak_event');
 ok('LS events: one ak_event per instance, none in events', count($ep) === 2 && count(t_posts('events')) === 0);
-ok('LS events: source fields', get_post_meta($ep[0], 'ak_source_system', true) === 'planning_center' && get_post_meta($ep[0], 'ak_source_id', true) === 'a1' && get_post_meta($ep[0], 'pco_event_id', true) === '77' && get_post_meta($ep[0], 'ak_source_url', true) === 'https://church.example/calendar/event/a1');
+ok('LS events: source fields', get_post_meta($ep[0], 'ak_source_system', true) === 'pco' && get_post_meta($ep[0], 'ak_source_id', true) === 'a1' && get_post_meta($ep[0], 'pco_event_id', true) === '77' && get_post_meta($ep[0], 'ak_source_url', true) === 'https://church.example/calendar/event/a1');
 ok('LS events: winter time converted UTC -> America/Chicago (CST)', get_post_meta($ep[0], 'ak_event_start', true) === '2026-12-20 09:00:00' && get_post_meta($ep[0], 'ak_event_end', true) === '2026-12-20 11:30:00', (string) get_post_meta($ep[0], 'ak_event_start', true));
 ok('LS events: summer time converted (CDT)', get_post_meta($ep[1], 'ak_event_start', true) === '2026-07-04 00:00:00' && get_post_meta($ep[1], 'ak_event_end', true) === '2026-07-05 00:00:00', (string) get_post_meta($ep[1], 'ak_event_start', true));
 ok('LS events: all-day flag and location', get_post_meta($ep[0], 'ak_event_all_day', true) == 0 && get_post_meta($ep[1], 'ak_event_all_day', true) == 1 && get_post_meta($ep[0], 'ak_event_location', true) === 'Main campus lobby');

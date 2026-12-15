@@ -53,7 +53,7 @@ final class Cleanup {
       'fields' => 'ids',
       'meta_query' => array_merge([
         ['key' => $meta_key, 'compare' => 'EXISTS'],
-      ], $this->settings->source_system_clauses()),
+      ], $this->settings->source_system_clauses($kind)),
     ]);
 
     $missing = self::missing($imported, function ($post_id) use ($meta_key) {
