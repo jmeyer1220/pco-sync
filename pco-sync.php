@@ -117,6 +117,18 @@ add_action('init', function () {
   PlanningCenterImporter::instance()->plugin()->tags->register_saved_taxonomies();
 });
 
+add_action('init', function () {
+  PlanningCenterImporter::instance()->plugin()->register_filter_taxonomies();
+}, 20);
+
+add_action(\ArtSpeak\PcoSync\Plugin::RUN_HOOK, function ($kind = 'all', $mode = 'full', $trigger = 'schedule') {
+  PlanningCenterImporter::instance()->plugin()->handle_run_hook($kind, $mode, $trigger);
+}, 10, 3);
+
+if (defined('WP_CLI') && WP_CLI) {
+  WP_CLI::add_command('pco', new \ArtSpeak\PcoSync\Cli\Command(PlanningCenterImporter::instance()->plugin()));
+}
+
 add_action('rest_api_init', function () {
   PlanningCenterImporter::instance()->plugin()->webhook->register_routes();
 });

@@ -1,6 +1,8 @@
 # pco-sync: NOTES
 
 Plugin name in header: **Planning Center Importer**, **Version 1.1.0** (branch `fix/security-and-targets`, local only, not merged, not pushed, not deployed). Author header is still the placeholder "Your Name". Main file `pco-sync.php`, one class `PlanningCenterImporter` plus loose functions.
+
+**2.0.0-dev** is on local branch `feat/2.0` (on top of fix/security-and-targets and proposal/2.0). See the 2.0 section at the end. Design: docs/PROPOSAL-2.0.md.
 Static read of the harvest.church live file on 2026-12-15, then fixes and tests the same day.
 
 ## Commits
@@ -53,7 +55,7 @@ Saving the form goes through `sanitize_settings()` (keeps secrets and unknown ke
 | Taxonomies cleared on re-tag | all taxonomies of the type (as before) | only group_* / event_* (ak_campus, ak_audience kept) |
 | Post types registered | events / groups if missing (as before) | none (only when the configured type is literally events/groups) |
 A source id that already exists as a trashed post is restored, not duplicated (the v1.0 lookup used post_status any, which skips trash).
-Event fields confirmed against PCO docs: EventInstance has all_day_event, location, church_center_url, starts_at, ends_at (UTC). The PCO **Event has no registration_url attribute**: v1.0 read one that never exists, so sign-up-form--link on events is always empty and ak_event_registration_url is not filled.
+Event fields confirmed against PCO docs: EventInstance has all_day_event, location, church_center_url, starts_at, ends_at (UTC). Correction (2.0 work, PCO Calendar v2 docs): the PCO **Event does have a registration_url attribute**. 1.x reads it from the EventInstance, where it does not exist, so sign-up-form--link stays empty there. The 2.0 engine reads it from the included Event and writes ak_event_registration_url only when it is non-empty.
 
 ## Security (fixed in 1.0.1)
 - Webhook: `permission_callback` = `planning_center_webhook_permission`. It requires header `X-PCO-Webhooks-Authenticity` = HMAC-SHA256 (hex) of the **raw request body** keyed with webhook_secret, compared with hash_equals. Empty secret, missing/empty header or mismatch: 401 and nothing runs. Rejections are logged without the body. PCO docs: https://api.planningcenteronline.com/docs/overview/webhooks.
@@ -88,3 +90,99 @@ Covered: HMAC accept/reject cases, destroyed/updated webhooks, cleanup failure m
 - ak_sync_lock and ak_synced_at semantics/format are assumed (any non-empty lock = locked; synced_at = site-local Y-m-d H:i:s). ak_sync_status is not written (values unknown).
 - Tag mapping to ak_campus / ak_audience is not done (tags become group_* / event_* taxonomies).
 - Living Springs has no staging (lifeatlsc.wpenginepowered.com is the same install).
+
+## 2.0.0-dev (branch feat/2.0, local only)
+
+Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing has been pushed, merged or deployed. Every test uses mock Planning Center responses.
+
+### Commits
+| Commit | Branch | What |
+|---|---|---|
+| `3687bfd`, `10131cd` | proposal/2.0 | Proposal, then the recorded decisions |
+| `e7011ce` | feat/2.0 | Phase 1: split into src/ classes, behaviour-preserving (1.x defaults), vendored kit, unit tests |
+| `01a78fb` | feat/2.0 | AK preset: source system `pco`, provenance prefix settings, ak_sync_status ok/error, default AK group field map |
+| (tip) | feat/2.0 | Phase 2: v2 engine (opt-in), filters, tag cache, delta cursor, run lock and log, CLI, docs |
+
+### Layout
+- `pco-sync.php` is the bootstrap plus the `PlanningCenterImporter` facade. Its public methods are unchanged, and the global webhook functions remain as wrappers.
+- `src/` is in namespace `ArtSpeak\PcoSync` and loaded by `src/autoload.php`:
+  - Settings, Api/Client, Api/Response, Support/Time.
+  - Mapping/GroupMapper, Mapping/EventMapper, Mapping/Filters.
+  - Store/Upserter, Store/Cleanup, Taxonomy/Tags, Source/TagMap.
+  - Sync/Importer (the 1.x flow), Sync/Runner (the v2 flow), Sync/State.
+  - Webhook/Controller, Admin/SettingsPage (1.x HTML, still unchanged), Admin/Kit, Cli/Command, Plugin.
+- `vendor/artspeak-admin-ui/` is an unmodified copy of the kit. The source and commit are in `vendor/artspeak-admin-ui.SOURCE`. Change the kit in its own repo first, never this copy.
+
+### Engine switch
+- Setting `engine`: `legacy` is the default and is exactly the 1.x flow. `v2` is opt-in, so harvest.church behaves as before until someone turns it on.
+- **Legacy:**
+  - Groups are included when enrollment is open (`Filters::LEGACY_GROUP_RULES`).
+  - Tags become `group_*` taxonomies automatically.
+  - Events: 1.x behaviour.
+- **v2 groups:**
+  - One list call with `fields[Group]` to get tag_ids. If that call fails, it falls back to one tags call per group.
+  - Inclusion rules come from the `group_rules` setting (enrollment_open, visibility_public, group_types_include/exclude, tags_any, tags_none). No rule is applied by default.
+  - Filters come from the `group_filters` setting.
+- **v2 events:**
+  - `/calendar/v2/event_instances` with a rolling window (`event_window_months`: default 6, clamped to 3-6 unless `event_window_max` overrides it).
+  - Includes event and tags, with a delta cursor on updated_at (5-minute overlap).
+  - Skips instances not visible in Church Center and canceled instances.
+  - Every instance becomes its own post. There is no repeater recurrence.
+- **Filters:**
+  - Each filter is `{source: "tag_group:<id>" | "group_type", taxonomy, term_labels: {"PCO name": "label"}}`.
+  - Terms are created with the PCO name unless a label override is set.
+  - Term meta `pco_name` and `pco_key` (`app:tag:id`) let a later rename or override update the same term instead of creating a new one.
+  - Term names are compared after html_entity_decode, because WordPress stores `&` as `&amp;`.
+- **Change detection:**
+  - Post meta `_pco_hash` holds a content hash, and unchanged rows are not written.
+  - A dry run (`--dry-run`) prints field diffs and writes nothing.
+- **Cleanup:** only in full mode. It compares against every listed group, so a group excluded by rules is not trashed. The 50% guard still applies.
+- **Triggers:**
+  - A webhook upsert queues `pco_sync_run` (kind, delta, webhook), debounced 60 s through Action Scheduler.
+  - Destroyed deliveries still trash inline.
+  - The `webhook_last` cursor is stored.
+  - A scheduled reconcile is not built yet (Phase 3).
+- **State:**
+  - Lock option `pco_sync_lock` (900 s TTL).
+  - Cursors in `pco_sync_state`.
+  - Run log in option `pco_sync_runs`, keeping the last 50. The proposal called for a table; an option was enough for now.
+  - Tag map in transient `pco_sync_tagmap_{app}` (1 day).
+- **CLI:** `wp pco sync [--kind=groups|events|all] [--mode=full|delta] [--dry-run]` and `wp pco status`.
+- **Credentials:** wp-config constants `PCO_SYNC_APP_ID`, `PCO_SYNC_SECRET` and `PCO_SYNC_WEBHOOK_SECRET` override the saved option.
+- **API client:**
+  - Paces itself from the X-PCO-API-Request-Rate headers and slows down at 80%.
+  - Retries a 429 up to 5 times, honouring Retry-After capped at 60 s.
+  - Optional version pins per product (`api_versions`; none by default).
+
+### Living Springs (AK) preset, from live wp-admin as reported by Jonathan on 2026-12-15
+- Provenance:
+  - ak_source_system is `pco` (setting `source_system_value`).
+  - Also written: ak_source_id, ak_source_url, ak_sync_status (`ok` on write, `error` on a failed update), ak_synced_at, ak_sync_lock.
+  - Rows whose source system is manual or another system are never touched. There are 3 manual groups now.
+- **Clone prefix unverified:** the ACF clone may store the fields as `ak_group_provenance_ak_source_id` and so on. Set `group_provenance_prefix` / `event_provenance_prefix` once a real row is checked. Both default to empty.
+- **Events:** ak_event_start, ak_event_end, ak_event_all_day, ak_event_location, ak_event_registration_url (written only when non-empty).
+- **Groups:**
+  - The default map is schedule → ak_group_meeting_cadence and public_church_center_web_url → ak_group_signup_url.
+  - ak_group_next_meet is not filled yet.
+  - There are no leader, contact or location fields.
+- **Taxonomies:**
+  - ak_event uses ak_audience and ak_campus. ak_group uses ak_ministry_area, ak_audience and ak_campus. All are empty on the site.
+  - They are mapped through `group_filters` / `event_filters`. AK mode has no automatic taxonomies.
+
+### Unverified (needs a real PCO account, read-only)
+- The `fields[Group]=...,tag_ids` syntax. The fallback path is tested.
+- Webhook event names.
+- Whether instance-included tags equal event tags.
+- Whether editing a parent Event bumps the instance updated_at. If it doesn't, delta mode misses the change until the next full reconcile.
+- Real payload shapes, and MySQL (the scratch site uses SQLite).
+
+### Not built yet
+- Phase 3: recurring reconcile schedule and run-log retention UI.
+- Phase 4: admin screens on the kit (the 1.x settings page is still in use).
+- Phase 5: migration of harvest.church and Living Springs settings.
+
+### Tests
+`tests/run-all.sh` runs:
+- Unit tests: 50 (Client, Mapping, Filters).
+- Scratch suites: phase0 58, phase1 45, ak 16, v2 50, cpt 4.
+- A CLI dry-run smoke test.

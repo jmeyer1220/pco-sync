@@ -28,6 +28,12 @@ public_church_center_web_url=ak_group_signup_url";
     // UNVERIFIED on Living Springs, so the prefix is a setting (empty = plain ak_source_id).
     'group_provenance_prefix' => '',
     'event_provenance_prefix' => '',
+    // 2.0 engine switch: 'legacy' = 1.x flow (one job per item); 'v2' = Sync\Runner (batched, hashed, windowed).
+    'engine' => 'legacy',
+    'event_window_months' => 6,
+    'event_rules' => ['visible_in_church_center' => true],
+    'group_tags_via' => 'fields',
+    'cleanup' => 'trash',
   ];
 
   // The option exactly as saved (secrets included). Empty array when unset or malformed.
@@ -121,6 +127,10 @@ public_church_center_web_url=ak_group_signup_url";
       return $this->use_source_meta() ? $this->prov_key('groups', 'ak_source_id') : 'group-id';
     }
     return $this->event_id_key();
+  }
+
+  public function engine(): string {
+    return $this->all()['engine'] === 'v2' ? 'v2' : 'legacy';
   }
 
   public function group_field_map(): string {

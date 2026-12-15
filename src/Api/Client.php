@@ -70,19 +70,32 @@ final class Client {
   // Every item behind $url following links.next, or null if any page failed or the page cap was hit
   // (a partial list must never be used for cleanup).
   public function all_by_links(string $url, int $per_page = 100, int $max_pages = 500): ?array {
+    $pages = $this->pages_by_links($url, $per_page, $max_pages);
+    if ($pages === null) {
+      return null;
+    }
     $items = [];
+    foreach ($pages as $page) {
+      foreach ($page['data'] as $item) {
+        $items[] = $item;
+      }
+    }
+    return $items;
+  }
+
+  // Every page (whole JSON:API document, so "included" is kept), or null on any failure / page cap.
+  public function pages_by_links(string $url, int $per_page = 100, int $max_pages = 500): ?array {
+    $pages = [];
     $url .= (strpos($url, '?') === false ? '?' : '&') . 'per_page=' . $per_page;
     for ($page = 1; $url && $page <= $max_pages; $page++) {
       $res = $this->get($url);
       if (!$res->ok() || !is_array($res->data) || !isset($res->data['data']) || !is_array($res->data['data'])) {
         return null;
       }
-      foreach ($res->data['data'] as $item) {
-        $items[] = $item;
-      }
+      $pages[] = $res->data;
       $url = !empty($res->data['links']['next']) ? (string) $res->data['links']['next'] : '';
     }
-    return $url ? null : $items;
+    return $url ? null : $pages;
   }
 
   // Offset paging as 1.x did it: calls $on_page(array $data) per page until a short page, an error, or no data.

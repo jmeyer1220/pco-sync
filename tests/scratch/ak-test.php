@@ -62,4 +62,5 @@ ok('sanitize: source system and prefix through sanitize_key', $c['source_system_
 
 $text = (string) @file_get_contents($log);
 ok('no secret in the log', strpos($text, 'S-xyz') === false && strpos($text, 'HS-abc') === false);
+delete_option('planning_center_settings'); // leave the scratch site on defaults for the other suites
 t_done();
