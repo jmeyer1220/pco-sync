@@ -2,7 +2,7 @@
 /*
 Plugin Name: Planning Center Importer
 Description: A lightweight plugin that integrates with the Planning Center Online API to import Events and Groups.
-Version: 1.0.1
+Version: 1.1.0
 Author: Your Name
 */
 
@@ -55,19 +55,149 @@ class PlanningCenterImporter {
     return 'Basic ' . base64_encode(($options['app_id'] ?? '') . ':' . ($options['app_secret'] ?? ''));
   }
 
-  // $kind is 'groups' or 'events'.
+  // Value of ak_source_system on posts this plugin imports (Living Springs mode).
+  const SOURCE_SYSTEM = 'planning_center';
+
+  // Saved settings with the target defaults filled in. Defaults keep the original harvest.church behaviour.
+  private function settings() {
+    $options = get_option($this->option_name);
+    $options = is_array($options) ? $options : [];
+    return array_merge([
+      'group_post_type' => 'groups',
+      'event_post_type' => 'events',
+      'use_source_meta' => 0,
+      'import_events' => 0,
+      'group_field_map' => '',
+    ], $options);
+  }
+
+  // Keeps the saved settings (secrets included) as they are and cleans the new target fields.
+  public function sanitize_settings($input) {
+    $old = get_option($this->option_name);
+    $old = is_array($old) ? $old : [];
+    if (!is_array($input)) {
+      return $old;
+    }
+
+    $clean = $old;
+    foreach (['app_id', 'app_secret', 'webhook_secret'] as $key) {
+      if (array_key_exists($key, $input)) {
+        $clean[$key] = trim((string) $input[$key]);
+      }
+    }
+    if (isset($input['frequency'])) {
+      $clean['frequency'] = in_array($input['frequency'], ['hourly', 'twicedaily', 'daily'], true) ? $input['frequency'] : 'daily';
+    }
+    foreach (['sync_enabled', 'use_source_meta', 'import_events'] as $key) {
+      $clean[$key] = !empty($input[$key]) ? 1 : 0;
+    }
+    $group_post_type = sanitize_key((string) ($input['group_post_type'] ?? ''));
+    $event_post_type = sanitize_key((string) ($input['event_post_type'] ?? ''));
+    $clean['group_post_type'] = $group_post_type !== '' ? $group_post_type : 'groups';
+    $clean['event_post_type'] = $event_post_type !== '' ? $event_post_type : 'events';
+    $clean['group_field_map'] = sanitize_textarea_field((string) ($input['group_field_map'] ?? ''));
+
+    return $clean;
+  }
+
+  // $kind is 'groups' or 'events'. Returns the post type the imports write to.
   public function post_type_for($kind) {
-    return $kind;
+    $key = $kind === 'groups' ? 'group_post_type' : 'event_post_type';
+    $post_type = sanitize_key((string) ($this->settings()[$key] ?? ''));
+    return $post_type !== '' ? $post_type : $kind;
+  }
+
+  // Living Springs mode: ids are kept in ak_source_system / ak_source_id instead of the original meta keys.
+  private function use_source_meta() {
+    return !empty($this->settings()['use_source_meta']);
   }
 
   // Meta key that holds the Planning Center id used to find an existing post (idempotency key).
   private function source_id_key($kind) {
+    if ($this->use_source_meta()) {
+      return 'ak_source_id';
+    }
     return $kind === 'groups' ? 'groups-id' : 'instance-id';
+  }
+
+  // Extra meta_query clause that limits matches to posts imported from Planning Center (Living Springs mode only).
+  private function source_system_clauses() {
+    if (!$this->use_source_meta()) {
+      return [];
+    }
+    return [['key' => 'ak_source_system', 'value' => self::SOURCE_SYSTEM]];
   }
 
   // Meta key that holds the Planning Center event id on an event instance post.
   private function event_id_key() {
-    return 'event-id';
+    return $this->use_source_meta() ? 'pco_event_id' : 'event-id';
+  }
+
+  // Writes an ACF field when ACF knows it for this post, otherwise plain post meta.
+  private function write_field($post_id, $field, $value) {
+    if (function_exists('acf_maybe_get_field') && function_exists('update_field') && acf_maybe_get_field($field, $post_id, false)) {
+      update_field($field, $value, $post_id);
+    } else {
+      update_post_meta($post_id, $field, $value);
+    }
+  }
+
+  // Source fields shared by groups and events in Living Springs mode.
+  // ASSUMPTION: ak_source_url and ak_synced_at exist on ak_event (seen in its template export); not confirmed for ak_group. ak_sync_status is not written because its values are unknown.
+  private function write_source_fields($post_id, $source_url) {
+    update_post_meta($post_id, 'ak_source_system', self::SOURCE_SYSTEM);
+    $this->write_field($post_id, 'ak_source_url', (string) $source_url);
+    $this->write_field($post_id, 'ak_synced_at', current_time('mysql'));
+  }
+
+  // Planning Center times are UTC ISO strings; the ak_event fields hold site-local 'Y-m-d H:i:s'.
+  private function to_site_time($iso) {
+    if (!$iso) {
+      return '';
+    }
+    try {
+      $date = new DateTimeImmutable($iso);
+      return $date->setTimezone(wp_timezone())->format('Y-m-d H:i:s');
+    } catch (Exception $e) {
+      return '';
+    }
+  }
+
+  // UNVERIFIED STUB: the ak_group ACF field names have not been checked on Living Springs, so nothing is mapped by default.
+  // Setting "Group field map": one "planning_center_attribute=field_name" per line (dots reach into nested values, e.g. header_image.medium=field).
+  // Lines starting with # are ignored. Only plain values are written.
+  private function apply_group_field_map($post_id, $attributes) {
+    foreach (preg_split('/\R/', (string) ($this->settings()['group_field_map'] ?? '')) ?: [] as $line) {
+      $line = trim($line);
+      if ($line === '' || $line[0] === '#' || strpos($line, '=') === false) {
+        continue;
+      }
+      list($attribute, $field) = array_map('trim', explode('=', $line, 2));
+      if ($attribute === '' || $field === '') {
+        continue;
+      }
+
+      $value = $attributes;
+      foreach (explode('.', $attribute) as $segment) {
+        $value = (is_array($value) && array_key_exists($segment, $value)) ? $value[$segment] : null;
+      }
+      if ($value === null || is_array($value)) {
+        continue;
+      }
+      $this->write_field($post_id, $field, $value);
+    }
+  }
+
+  // Taxonomies this plugin may clear on a post before re-assigning tags.
+  // Living Springs mode only touches its own group_* / event_* taxonomies so ak_campus, ak_audience etc. are kept.
+  private function managed_taxonomies($post_type) {
+    $taxonomies = get_object_taxonomies($post_type);
+    if (!$this->use_source_meta()) {
+      return $taxonomies;
+    }
+    return array_values(array_filter($taxonomies, function($taxonomy) {
+      return strpos($taxonomy, 'group_') === 0 || strpos($taxonomy, 'event_') === 0;
+    }));
   }
 
   public function add_settings_page() {
@@ -75,7 +205,9 @@ class PlanningCenterImporter {
   }
 
   public function register_settings() {
-    register_setting('planning_center_settings', $this->option_name);
+    register_setting('planning_center_settings', $this->option_name, [
+      'sanitize_callback' => [$this, 'sanitize_settings'],
+    ]);
   }
 
   public function settings_page() {
@@ -86,6 +218,7 @@ class PlanningCenterImporter {
           <?php
             settings_fields('planning_center_settings');
             $options = get_option($this->option_name);
+            $settings = $this->settings();
           ?>
           <table class="form-table">
             <tr valign="top">
@@ -122,6 +255,47 @@ class PlanningCenterImporter {
                   value="1" 
                   <?php checked($options['sync_enabled'] ?? false); ?>/>
                 <span class="description">Enable automatic sync with Planning Center</span>
+              </td>
+            </tr>
+            <tr valign="top">
+              <th scope="row">Group Post Type</th>
+              <td>
+                <input type="text" name="<?php echo $this->option_name; ?>[group_post_type]" value="<?php echo esc_attr($settings['group_post_type']); ?>"/>
+                <span class="description">Default: groups. Living Springs: ak_group.</span>
+              </td>
+            </tr>
+            <tr valign="top">
+              <th scope="row">Event Post Type</th>
+              <td>
+                <input type="text" name="<?php echo $this->option_name; ?>[event_post_type]" value="<?php echo esc_attr($settings['event_post_type']); ?>"/>
+                <span class="description">Default: events. Living Springs: ak_event.</span>
+              </td>
+            </tr>
+            <tr valign="top">
+              <th scope="row">Living Springs Fields</th>
+              <td>
+                <input type="checkbox"
+                  name="<?php echo $this->option_name; ?>[use_source_meta]"
+                  value="1"
+                  <?php checked(!empty($settings['use_source_meta'])); ?>/>
+                <span class="description">Match posts on ak_source_system / ak_source_id and write the ak_event_* and ak_source_* fields. Off keeps the original group-id, instance-id and start-time meta.</span>
+              </td>
+            </tr>
+            <tr valign="top">
+              <th scope="row">Import Events</th>
+              <td>
+                <input type="checkbox"
+                  name="<?php echo $this->option_name; ?>[import_events]"
+                  value="1"
+                  <?php checked(!empty($settings['import_events'])); ?>/>
+                <span class="description">Queue event imports with the group import. Off by default (the events import has been switched off in this plugin).</span>
+              </td>
+            </tr>
+            <tr valign="top">
+              <th scope="row">Group Field Map</th>
+              <td>
+                <textarea rows="5" cols="50" name="<?php echo $this->option_name; ?>[group_field_map]"><?php echo esc_textarea($settings['group_field_map']); ?></textarea>
+                <p class="description"><strong>UNVERIFIED.</strong> The ak_group field names have not been checked on Living Springs. One mapping per line: <code>planning_center_attribute=field_name</code>, for example <code>contact_email=your_field</code> or <code>header_image.medium=your_field</code>. Used only when Living Springs Fields is on.</p>
               </td>
             </tr>
           </table>
@@ -195,7 +369,9 @@ class PlanningCenterImporter {
     as_enqueue_async_action('planning_center_import_groups');
 
     // Schedule event import using Action Scheduler
-    // as_enqueue_async_action('planning_center_import_events');
+    if (!empty($options['import_events'])) {
+      as_enqueue_async_action('planning_center_import_events');
+    }
 
     // Schedule cleanup of missing posts
     as_enqueue_async_action('planning_center_cleanup_missing_posts');
@@ -205,7 +381,7 @@ class PlanningCenterImporter {
 
   public function register_custom_post_types() {
     // Register Events post type
-    if (!post_type_exists('events')) {
+    if ($this->post_type_for('events') === 'events' && !post_type_exists('events')) {
       register_post_type('events', [
         'label' => 'Events',
         'public' => true,
@@ -216,7 +392,7 @@ class PlanningCenterImporter {
     }
 
     // Register Groups post type
-    if (!post_type_exists('groups')) {
+    if ($this->post_type_for('groups') === 'groups' && !post_type_exists('groups')) {
       register_post_type('groups', [
         'label' => 'Groups',
         'public' => true,
@@ -295,7 +471,9 @@ class PlanningCenterImporter {
               error_log("Planning Center Importer: Skipping group with enrollment status '{$status}': " . ($item['attributes']['name'] ?? 'Unknown'));
             }
           } elseif ($type == 'events') {
-            //as_enqueue_async_action('planning_center_import_single_event', [$item]);
+            if (!empty($this->settings()['import_events'])) {
+              as_enqueue_async_action('planning_center_import_single_event', [$item]);
+            }
           }
         }
         $offset += $per_page;
@@ -334,6 +512,13 @@ class PlanningCenterImporter {
 
     // Fetch and assign tags related to this group (hit the individual group's tags endpoint)
     $this->fetch_and_assign_group_tags($group_id, $post_id);
+
+    if ($this->use_source_meta()) {
+      // Living Springs: source id fields plus the (unverified) group field map
+      $this->write_source_fields($post_id, $registration_url);
+      $this->apply_group_field_map($post_id, $item['attributes'] ?? []);
+      return;
+    }
 
     // Update group meta fields
     update_post_meta($post_id, '_description', $group_description);
@@ -412,7 +597,7 @@ class PlanningCenterImporter {
 
         // Create a new post for each instance, passing the event title
         if($start_time) {
-          $this->create_new_event_instance($event_id, $instance_id, $start_time, $end_time, $instance_description, $event_title, $meta_data, $tags);
+          $this->create_new_event_instance($event_id, $instance_id, $start_time, $end_time, $instance_description, $event_title, $meta_data, $tags, $instance['attributes'] ?? []);
         }
 
         $instance_count++;
@@ -423,21 +608,32 @@ class PlanningCenterImporter {
   }
 
 
-  private function create_new_event_instance($event_id, $instance_id, $start_time, $end_time, $instance_description, $event_title, $meta_data, $tags) {
+  private function create_new_event_instance($event_id, $instance_id, $start_time, $end_time, $instance_description, $event_title, $meta_data, $tags, $instance_attributes = []) {
     // One post per event instance, matched on the Planning Center instance id (no duplicates on re-import)
     $post_id = $this->upsert_post('events', $instance_id, $event_title, $instance_description);
     if (!$post_id) {
       return;
     }
 
-    // Store the event instance meta data (start and end times, instance id)
     update_post_meta($post_id, $this->event_id_key(), $event_id);
-    update_post_meta($post_id, 'instance-id', $instance_id);
-    update_post_meta($post_id, 'start-time', $start_time);  // Store the start time
-    update_post_meta($post_id, 'end-time', $end_time);      // Store the end time
-    update_post_meta($post_id, 'approval-status', $meta_data['approval-status']);
-    update_post_meta($post_id, 'sign-up-form--link', $meta_data['sign-up-form--link']);
-    update_post_meta($post_id, 'image_url', $meta_data['image_url']);
+
+    if ($this->use_source_meta()) {
+      // Living Springs: ak_event fields. Times are converted from UTC to the site timezone.
+      // ak_event_registration_url is not filled: the Planning Center Event has no registration URL attribute.
+      $this->write_field($post_id, 'ak_event_start', $this->to_site_time($start_time));
+      $this->write_field($post_id, 'ak_event_end', $this->to_site_time($end_time));
+      $this->write_field($post_id, 'ak_event_all_day', !empty($instance_attributes['all_day_event']) ? 1 : 0);
+      $this->write_field($post_id, 'ak_event_location', (string) ($instance_attributes['location'] ?? ''));
+      $this->write_source_fields($post_id, $instance_attributes['church_center_url'] ?? '');
+    } else {
+      // Store the event instance meta data (start and end times, instance id)
+      update_post_meta($post_id, 'instance-id', $instance_id);
+      update_post_meta($post_id, 'start-time', $start_time);  // Store the start time
+      update_post_meta($post_id, 'end-time', $end_time);      // Store the end time
+      update_post_meta($post_id, 'approval-status', $meta_data['approval-status']);
+      update_post_meta($post_id, 'sign-up-form--link', $meta_data['sign-up-form--link']);
+      update_post_meta($post_id, 'image_url', $meta_data['image_url']);
+    }
 
     $this->apply_event_tags($post_id, $tags);
   }
@@ -474,12 +670,12 @@ class PlanningCenterImporter {
       'posts_per_page' => 1,
       'fields' => 'ids',
       'no_found_rows' => true,
-      'meta_query' => [
+      'meta_query' => array_merge([
         [
           'key' => $this->source_id_key($kind),
           'value' => $source_id,
         ],
-      ],
+      ], $this->source_system_clauses()),
     ]);
 
     return $posts ? (int) $posts[0] : 0;
@@ -502,17 +698,27 @@ class PlanningCenterImporter {
     $post_id = $this->find_post_id($kind, $source_id);
 
     if ($post_id) {
+      // Living Springs: ak_sync_lock stops the sync from touching a post that was edited by hand
+      // ASSUMPTION: any non-empty ak_sync_lock value means locked (field seen on ak_event, meaning not documented).
+      if ($this->use_source_meta() && get_post_meta($post_id, 'ak_sync_lock', true)) {
+        error_log("Planning Center Importer: Post {$post_id} is locked (ak_sync_lock). Skipping {$kind} item {$source_id}.");
+        return 0;
+      }
+
       // Restore post if it is in trash
       if (get_post_status($post_id) === 'trash') {
         wp_untrash_post($post_id);
       }
 
-      $result = wp_update_post([
+      $update = [
         'ID' => $post_id,
         'post_title' => $title,
         'post_content' => $content,
-        'post_status' => 'publish', // Ensure it is published if updated
-      ], true);
+      ];
+      if (!$this->use_source_meta()) {
+        $update['post_status'] = 'publish'; // Ensure it is published if updated
+      }
+      $result = wp_update_post($update, true);
     } else {
       $result = wp_insert_post([
         'post_type' => $post_type,
@@ -523,6 +729,9 @@ class PlanningCenterImporter {
 
       if ($result && !is_wp_error($result)) {
         update_post_meta($result, $this->source_id_key($kind), $source_id);
+        if ($this->use_source_meta()) {
+          update_post_meta($result, 'ak_source_system', self::SOURCE_SYSTEM);
+        }
       }
     }
 
@@ -635,12 +844,12 @@ class PlanningCenterImporter {
       'post_status'    => ['publish', 'draft', 'pending', 'private', 'future'],
       'posts_per_page' => -1, // Get all posts
       'fields'         => 'ids', // Return only post IDs
-      'meta_query'     => [
+      'meta_query'     => array_merge([
         [
           'key'     => $meta_key,
           'compare' => 'EXISTS',
         ],
-      ],
+      ], $this->source_system_clauses()),
     ]);
 
     $api_ids = array_map('strval', $api_ids);
@@ -677,18 +886,18 @@ class PlanningCenterImporter {
       return;
     }
 
-    $meta_key = $kind === 'groups' ? 'group-id' : $this->event_id_key();
+    $meta_key = $kind === 'groups' ? ($this->use_source_meta() ? 'ak_source_id' : 'group-id') : $this->event_id_key();
     $post_ids = get_posts([
       'post_type'      => $this->post_type_for($kind),
       'post_status'    => ['publish', 'draft', 'pending', 'private', 'future'],
       'posts_per_page' => -1, // Get all matching posts (important for event instances)
       'fields'         => 'ids',
-      'meta_query'     => [
+      'meta_query'     => array_merge([
         [
           'key'   => $meta_key,
           'value' => $source_id,
         ],
-      ],
+      ], $this->source_system_clauses()),
     ]);
 
     foreach ($post_ids as $post_id) {
@@ -830,7 +1039,7 @@ class PlanningCenterImporter {
     }
 
     // Remove all taxonomies from the group
-    $taxonomies = get_object_taxonomies($this->post_type_for('groups'));
+    $taxonomies = $this->managed_taxonomies($this->post_type_for('groups'));
     foreach ($taxonomies as $taxonomy) {
       wp_delete_object_term_relationships($post_id, $taxonomy);
     }
@@ -881,7 +1090,7 @@ class PlanningCenterImporter {
     // Check if the taxonomy already exists
     if (!taxonomy_exists($taxonomy)) {
       // Register new taxonomy
-      register_taxonomy($taxonomy, $is_group ? 'groups' : 'events', [
+      register_taxonomy($taxonomy, $this->post_type_for($is_group ? 'groups' : 'events'), [
         'label' => $tag_group_name,
         'public' => true,
         'hierarchical' => false, // Change if hierarchical is needed
@@ -1069,7 +1278,7 @@ add_action('init', function() {
       $label = str_replace('-', ' ', $label);
       $label = ucwords($label);
 
-      register_taxonomy($taxonomy, 'groups', [
+      register_taxonomy($taxonomy, PlanningCenterImporter::instance()->post_type_for('groups'), [
         'label' => $label,
         'public' => true,
         'hierarchical' => false,  
@@ -1080,7 +1289,7 @@ add_action('init', function() {
       $label = str_replace('-', ' ', $label);
       $label = ucwords($label);
 
-      register_taxonomy($taxonomy, 'events', [
+      register_taxonomy($taxonomy, PlanningCenterImporter::instance()->post_type_for('events'), [
         'label' => $label,
         'public' => true,
         'hierarchical' => false,  

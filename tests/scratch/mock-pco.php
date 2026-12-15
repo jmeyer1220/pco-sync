@@ -7,6 +7,13 @@ if (!class_exists('ActionScheduler')) { class ActionScheduler {} }
 if (!function_exists('as_enqueue_async_action')) {
   function as_enqueue_async_action($hook, $args = [], $group = '') { $GLOBALS['as_calls'][] = [$hook, $args]; return 1; }
 }
+// Living Springs post types, as the site registers them (scratch only).
+add_action('init', function() {
+  foreach (['ak_group' => 'Groups', 'ak_event' => 'Events'] as $pt => $label) {
+    if (!post_type_exists($pt)) register_post_type($pt, ['label' => $label, 'public' => true, 'supports' => ['title', 'editor']]);
+  }
+  if (!taxonomy_exists('ak_campus')) register_taxonomy('ak_campus', ['ak_group', 'ak_event'], ['label' => 'Campus']);
+}, 5);
 add_filter('pre_http_request', function($pre, $args, $url) {
   if (strpos($url, 'planningcenteronline.com') === false) return $pre;
   $GLOBALS['http_log'][] = ['url' => $url, 'auth' => $args['headers']['Authorization'] ?? ''];
