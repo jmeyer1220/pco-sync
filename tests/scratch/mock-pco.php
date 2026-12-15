@@ -1,0 +1,22 @@
+<?php
+/*
+Plugin Name: PCO Test Mock (scratch WordPress only)
+Description: Stubs Action Scheduler and answers every Planning Center HTTP request from $GLOBALS['pco_mock']. No live calls.
+*/
+if (!class_exists('ActionScheduler')) { class ActionScheduler {} }
+if (!function_exists('as_enqueue_async_action')) {
+  function as_enqueue_async_action($hook, $args = [], $group = '') { $GLOBALS['as_calls'][] = [$hook, $args]; return 1; }
+}
+add_filter('pre_http_request', function($pre, $args, $url) {
+  if (strpos($url, 'planningcenteronline.com') === false) return $pre;
+  $GLOBALS['http_log'][] = ['url' => $url, 'auth' => $args['headers']['Authorization'] ?? ''];
+  $fn = $GLOBALS['pco_mock'] ?? null;
+  $res = $fn ? $fn($url) : null;
+  if ($res === null) return new WP_Error('mock_no_route', 'No mock route for ' . $url);
+  if (is_wp_error($res)) return $res;
+  return [
+    'headers' => [], 'cookies' => [], 'filename' => null,
+    'body' => is_string($res['body']) ? $res['body'] : json_encode($res['body']),
+    'response' => ['code' => $res['code'] ?? 200, 'message' => 'OK'],
+  ];
+}, 10, 3);

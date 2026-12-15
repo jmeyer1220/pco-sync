@@ -2,19 +2,37 @@
 /*
 Plugin Name: Planning Center Importer
 Description: A lightweight plugin that integrates with the Planning Center Online API to import Events and Groups.
-Version: 1.0
+Version: 1.0.1
 Author: Your Name
 */
 
 if (!defined('ABSPATH')) exit;
 
-// Include Action Scheduler library if not already included
+// Include Action Scheduler library if not already included.
+// The bundled copy may sit in a versioned folder, so accept either layout.
 if (!class_exists('ActionScheduler')) {
-  require_once plugin_dir_path(__FILE__) . 'includes/action-scheduler/action-scheduler.php';
+  foreach ([
+    'includes/action-scheduler/action-scheduler.php',
+    'includes/action-scheduler/action-scheduler-3.8.2/action-scheduler.php',
+  ] as $planning_center_as_file) {
+    if (file_exists(plugin_dir_path(__FILE__) . $planning_center_as_file)) {
+      require_once plugin_dir_path(__FILE__) . $planning_center_as_file;
+      break;
+    }
+  }
 }
 
 class PlanningCenterImporter {
   private $option_name = 'planning_center_settings';
+  private static $instance = null;
+
+  // One shared instance so the hooks below are only added once.
+  public static function instance() {
+    if (self::$instance === null) {
+      self::$instance = new self();
+    }
+    return self::$instance;
+  }
 
   public function __construct() {
     add_action('admin_menu', [$this, 'add_settings_page']);
@@ -27,6 +45,29 @@ class PlanningCenterImporter {
     add_action('planning_center_import_single_group', [$this, 'import_single_group']);
     add_action('planning_center_import_single_event', [$this, 'import_single_event']);
     add_action('planning_center_cleanup_missing_posts', [$this, 'cleanup_missing_posts']);
+    add_action('planning_center_assign_tags_to_imported_items', [$this, 'assign_tags_to_imported_items']);
+  }
+
+  // Authorization header for the Planning Center API (read from the saved settings each time, never passed around).
+  private function auth_header() {
+    $options = get_option($this->option_name);
+    $options = is_array($options) ? $options : [];
+    return 'Basic ' . base64_encode(($options['app_id'] ?? '') . ':' . ($options['app_secret'] ?? ''));
+  }
+
+  // $kind is 'groups' or 'events'.
+  public function post_type_for($kind) {
+    return $kind;
+  }
+
+  // Meta key that holds the Planning Center id used to find an existing post (idempotency key).
+  private function source_id_key($kind) {
+    return $kind === 'groups' ? 'groups-id' : 'instance-id';
+  }
+
+  // Meta key that holds the Planning Center event id on an event instance post.
+  private function event_id_key() {
+    return 'event-id';
   }
 
   public function add_settings_page() {
@@ -59,9 +100,9 @@ class PlanningCenterImporter {
               <th scope="row">Import Frequency</th>
               <td>
                 <select name="<?php echo $this->option_name; ?>[frequency]">
-                  <option value="hourly" <?php selected($options['frequency'], 'hourly'); ?>>Hourly</option>
-                  <option value="twicedaily" <?php selected($options['frequency'], 'twicedaily'); ?>>Twice Daily</option>
-                  <option value="daily" <?php selected($options['frequency'], 'daily'); ?>>Daily</option>
+                  <option value="hourly" <?php selected($options['frequency'] ?? 'hourly', 'hourly'); ?>>Hourly</option>
+                  <option value="twicedaily" <?php selected($options['frequency'] ?? 'hourly', 'twicedaily'); ?>>Twice Daily</option>
+                  <option value="daily" <?php selected($options['frequency'] ?? 'hourly', 'daily'); ?>>Daily</option>
                 </select>
               </td>
             </tr>
@@ -90,35 +131,41 @@ class PlanningCenterImporter {
         <h2>Create Taxonomies</h2>
         <form method="post">
           <input type="hidden" name="planning_center_create_taxonomies" value="1">
+          <?php wp_nonce_field('planning_center_admin_action'); ?>
           <?php submit_button('Run Create Taxonomies'); ?>
         </form>
 
         <h2>Manual Import/Test</h2>
         <form method="post">
           <input type="hidden" name="planning_center_manual_import" value="1">
+          <?php wp_nonce_field('planning_center_admin_action'); ?>
           <?php submit_button('Run Manual Import'); ?>
         </form>
 
         <h2>Manual Tag Assignment</h2>
         <form method="post">
           <input type="hidden" name="planning_center_manual_tag_assignment" value="1">
+          <?php wp_nonce_field('planning_center_admin_action'); ?>
           <?php submit_button('Run Manual Tag Assignment'); ?>
         </form>
 
         <h2>Manual Tag Import</h2>
         <form method="post">
           <input type="hidden" name="planning_center_manual_tag_import" value="1">
+          <?php wp_nonce_field('planning_center_admin_action'); ?>
           <?php submit_button('Run Manual Tag Import'); ?>
         </form>
 
          <h2>Manual Event Import</h2>
         <form method="post">
           <input type="hidden" name="planning_center_manual_event_import" value="1">
+          <?php wp_nonce_field('planning_center_admin_action'); ?>
           <?php submit_button('Run Manual Event Import'); ?>
         </form>
       </div>
     <?php
   }
+
 
   public function import_data() {
     $options = get_option($this->option_name);
@@ -133,18 +180,25 @@ class PlanningCenterImporter {
       return;
     }
 
+    if (!function_exists('as_enqueue_async_action')) {
+      error_log('Planning Center Importer: Action Scheduler is not available. Skipping import.');
+      return;
+    }
+
     // Log import initiation
     error_log('Planning Center Importer: Starting data import.');
-    error_log('Planning Center Importer: Options used - ' . print_r($options, true));
-      
+
+    // Action arguments are stored in the database in plain text, so no settings or credentials are passed.
+    // Each action reads what it needs from the saved settings.
+
     // Schedule group import using Action Scheduler
-    as_enqueue_async_action('planning_center_import_groups', [$options]);
+    as_enqueue_async_action('planning_center_import_groups');
 
     // Schedule event import using Action Scheduler
-    // as_enqueue_async_action('planning_center_import_events', [$options]);
+    // as_enqueue_async_action('planning_center_import_events');
 
     // Schedule cleanup of missing posts
-    as_enqueue_async_action('planning_center_cleanup_missing_posts', [$options]);
+    as_enqueue_async_action('planning_center_cleanup_missing_posts');
 
     error_log('Planning Center Importer: Scheduled group, event imports, and cleanup.');
   }
@@ -173,21 +227,20 @@ class PlanningCenterImporter {
     }
   }
 
-  public function import_groups($options) {
+  // $legacy_args is ignored. Actions queued by v1.0 carried the settings array (with the secret) as an argument.
+  public function import_groups($legacy_args = null) {
     error_log('Planning Center Importer: Starting group import.');
-    error_log('Planning Center Importer: Options used for group import - ' . print_r($options, true));
     $endpoint = "https://api.planningcenteronline.com/groups/v2/groups?include=tags,enrollment&where[archive_status]=not_archived";
-    $this->fetch_and_enqueue_individual_items($endpoint, $options, 'groups');
+    $this->fetch_and_enqueue_individual_items($endpoint, 'groups');
   }
 
-  public function import_events($options) {
+  public function import_events($legacy_args = null) {
     error_log('Planning Center Importer: Starting event import.');
-    error_log('Planning Center Importer: Options used for event import - ' . print_r($options, true));
     $endpoint = "https://api.planningcenteronline.com/calendar/v2/events?include=tags&filter=future&where[visible_in_church_center]=true";
-    $this->fetch_and_enqueue_individual_items($endpoint, $options, 'events');
+    $this->fetch_and_enqueue_individual_items($endpoint, 'events');
   }
 
-  private function fetch_and_enqueue_individual_items($endpoint, $options, $type) {
+  private function fetch_and_enqueue_individual_items($endpoint, $type) {
     $offset = 0;
     $per_page = 100;
     $has_more = true;
@@ -195,13 +248,10 @@ class PlanningCenterImporter {
     while ($has_more) {
       error_log("Planning Center Importer: Fetching data from endpoint: {$endpoint} (Offset: {$offset})");
 
-      $response = wp_remote_get($endpoint, [
+      $url = $endpoint . (strpos($endpoint, '?') === false ? '?' : '&') . 'offset=' . $offset . '&per_page=' . $per_page;
+      $response = wp_remote_get($url, [
         'headers' => [
-          'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
-        ],
-        'body' => [
-          'offset' => $offset,
-          'per_page' => $per_page,
+          'Authorization' => $this->auth_header(),
         ],
       ]);
 
@@ -210,25 +260,39 @@ class PlanningCenterImporter {
         return;
       }
 
+      $code = (int) wp_remote_retrieve_response_code($response);
+      if ($code !== 200) {
+        error_log("Planning Center Importer: Unexpected HTTP status {$code} from {$endpoint}. Stopping.");
+        return;
+      }
+
       $data = json_decode(wp_remote_retrieve_body($response), true);
 
       if (empty($data) || !isset($data['data'])) {
-        error_log('Planning Center Importer: No data found or invalid response format. Response: ' . print_r($data, true));
+        error_log('Planning Center Importer: No data found or invalid response format.');
         $has_more = false;
       } else {
         error_log("Planning Center Importer: Successfully fetched data from API (Offset: {$offset}).");
-        foreach ($data['data'] as $index => $item) {
+
+        // Enrollment status by enrollment id, from the JSON:API "included" list.
+        // "included" mixes object types and is not in the same order as "data", so match on type and id.
+        $enrollment_status = [];
+        foreach (($data['included'] ?? []) as $included) {
+          if (($included['type'] ?? '') === 'Enrollment' && isset($included['id'])) {
+            $enrollment_status[(string) $included['id']] = $included['attributes']['status'] ?? '';
+          }
+        }
+
+        foreach ($data['data'] as $item) {
           if ($type == 'groups') {
-            // Check if group enrollment is open by looking in the included array
-            $enrollment_status = '';
-            if (isset($data['included'][$index]) && isset($data['included'][$index]['attributes']['status'])) {
-              $enrollment_status = $data['included'][$index]['attributes']['status'];
-            }
-            
-            if ($enrollment_status === 'open') {
+            // Group is importable only when its enrollment is open
+            $enrollment_id = $item['relationships']['enrollment']['data']['id'] ?? null;
+            $status = $enrollment_id !== null ? ($enrollment_status[(string) $enrollment_id] ?? '') : '';
+
+            if ($status === 'open') {
               as_enqueue_async_action('planning_center_import_single_group', [$item]);
             } else {
-              error_log("Planning Center Importer: Skipping group with enrollment status '{$enrollment_status}': " . ($item['attributes']['name'] ?? 'Unknown'));
+              error_log("Planning Center Importer: Skipping group with enrollment status '{$status}': " . ($item['attributes']['name'] ?? 'Unknown'));
             }
           } elseif ($type == 'events') {
             //as_enqueue_async_action('planning_center_import_single_event', [$item]);
@@ -249,7 +313,11 @@ class PlanningCenterImporter {
   }
 
   private function process_group($item) {
-    $group_id = $item['id'];
+    $group_id = (string) ($item['id'] ?? '');
+    if ($group_id === '') {
+      error_log('Planning Center Importer: Skipping a group with no id.');
+      return;
+    }
     $group_title = $item['attributes']['name'] ?? '';
     $group_description = $item['attributes']['description'] ?? '';
     $contact_email = $item['attributes']['contact_email'] ?? '';
@@ -258,8 +326,11 @@ class PlanningCenterImporter {
     $header_image = $item['attributes']['header_image']['medium'] ?? '';
     $registration_url = $item['attributes']['public_church_center_web_url'] ?? '';
 
-    // Insert or update group post
-    $post_id = $this->insert_or_update_post('groups', $group_id, $group_title, $group_description);
+    // Insert or update group post, matched on the Planning Center group id
+    $post_id = $this->upsert_post('groups', $group_id, $group_title, $group_description);
+    if (!$post_id) {
+      return;
+    }
 
     // Fetch and assign tags related to this group (hit the individual group's tags endpoint)
     $this->fetch_and_assign_group_tags($group_id, $post_id);
@@ -311,7 +382,7 @@ class PlanningCenterImporter {
 
     $response = wp_remote_get($endpoint, [
       'headers' => [
-        'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+        'Authorization' => $this->auth_header(),
       ],
     ]);
 
@@ -353,35 +424,14 @@ class PlanningCenterImporter {
 
 
   private function create_new_event_instance($event_id, $instance_id, $start_time, $end_time, $instance_description, $event_title, $meta_data, $tags) {
-    // Check if an event instance post already exists to avoid duplication
-    $existing_post = get_posts([
-      'post_type' => 'events',
-      'meta_key' => 'instance-id',
-      'meta_value' => $instance_id,
-      'posts_per_page' => 1,
-      'post_status' => 'publish',
-    ]);
-
-    if (!$existing_post) {
-      // Log for troubleshooting
-      error_log("Creating new event instance: Start Time - {$start_time}, End Time - {$end_time}");
-
-      // Create a new event post for each instance, with the same event title
-      $post_id = wp_insert_post([
-        'post_type' => 'events',
-        'post_title' => $event_title,  // Keep the event title the same for all instances
-        'post_content' => $instance_description, // Use recurrence_description as the post content
-        'post_status' => 'publish',
-      ]);
-
-      error_log("Planning Center Importer: Created new event instance (ID: {$instance_id}) for Event ID: {$event_id}.");
-    } else {
-      error_log("Planning Center Importer: Event instance (ID: {$instance_id}) already exists.");
-      $post_id = $existing_post[0]->ID;
+    // One post per event instance, matched on the Planning Center instance id (no duplicates on re-import)
+    $post_id = $this->upsert_post('events', $instance_id, $event_title, $instance_description);
+    if (!$post_id) {
+      return;
     }
-    
+
     // Store the event instance meta data (start and end times, instance id)
-    update_post_meta($post_id, 'event-id', $event_id);
+    update_post_meta($post_id, $this->event_id_key(), $event_id);
     update_post_meta($post_id, 'instance-id', $instance_id);
     update_post_meta($post_id, 'start-time', $start_time);  // Store the start time
     update_post_meta($post_id, 'end-time', $end_time);      // Store the end time
@@ -389,156 +439,288 @@ class PlanningCenterImporter {
     update_post_meta($post_id, 'sign-up-form--link', $meta_data['sign-up-form--link']);
     update_post_meta($post_id, 'image_url', $meta_data['image_url']);
 
-    foreach ($tags as $tag) {
-      $tag_name = $tag['attributes']['name'];
-      $tag_id = $tag['id'];
+    $this->apply_event_tags($post_id, $tags);
+  }
+
+  // Assign the Planning Center tags to an event post (appends, never removes)
+  private function apply_event_tags($post_id, $tags) {
+    foreach ((array) $tags as $tag) {
+      $tag_name = $tag['attributes']['name'] ?? '';
+      $tag_id = $tag['id'] ?? '';
+      if ($tag_name === '' || $tag_id === '') {
+        continue;
+      }
 
       // Fetch corresponding taxonomy for the tag group
       $taxonomy = $this->get_taxonomy_for_tag_group($tag_id);
-      error_log('PCI: Post ID - ' . $post_id . ' | Tag name - ' . $tag_name . ' | Taxonomy - ' . $taxonomy);
 
       // Assign tag to the event
-      if ($taxonomy && $tag_name) {
+      if ($taxonomy) {
         wp_set_object_terms($post_id, $tag_name, $taxonomy, true);  // Append the tag
       }
     }
   }
 
+  // Find the post for a Planning Center id. Returns 0 when there is none.
+  private function find_post_id($kind, $source_id) {
+    $source_id = (string) $source_id;
+    if ($source_id === '') {
+      return 0;
+    }
 
-  private function insert_or_update_post($post_type, $external_id, $title, $content) {
-    $existing_post = get_posts([
-      'post_type' => $post_type,
-      'meta_key' => $post_type . '-id',
-      'meta_value' => $external_id,
+    $posts = get_posts([
+      'post_type' => $this->post_type_for($kind),
+      'post_status' => ['publish', 'draft', 'pending', 'private', 'future', 'trash'], // 'any' would skip trash
       'posts_per_page' => 1,
-      'post_status' => 'any', // Include posts that may be in trash
+      'fields' => 'ids',
+      'no_found_rows' => true,
+      'meta_query' => [
+        [
+          'key' => $this->source_id_key($kind),
+          'value' => $source_id,
+        ],
+      ],
     ]);
 
-    if ($existing_post) {
-      $post_id = $existing_post[0]->ID;
+    return $posts ? (int) $posts[0] : 0;
+  }
 
+  // Insert or update the post for a Planning Center id. Returns the post id, or 0 when nothing was written.
+  private function upsert_post($kind, $source_id, $title, $content) {
+    $source_id = (string) $source_id;
+    $post_type = $this->post_type_for($kind);
+
+    if ($source_id === '') {
+      error_log("Planning Center Importer: Skipping a {$kind} item with no id.");
+      return 0;
+    }
+    if (!post_type_exists($post_type)) {
+      error_log("Planning Center Importer: Post type '{$post_type}' does not exist. Skipping {$kind} item {$source_id}.");
+      return 0;
+    }
+
+    $post_id = $this->find_post_id($kind, $source_id);
+
+    if ($post_id) {
       // Restore post if it is in trash
-      if ($existing_post[0]->post_status == 'trash') {
+      if (get_post_status($post_id) === 'trash') {
         wp_untrash_post($post_id);
       }
 
-      wp_update_post([
+      $result = wp_update_post([
         'ID' => $post_id,
         'post_title' => $title,
         'post_content' => $content,
         'post_status' => 'publish', // Ensure it is published if updated
-      ]);
+      ], true);
     } else {
-      $post_id = wp_insert_post([
+      $result = wp_insert_post([
         'post_type' => $post_type,
         'post_title' => $title,
         'post_content' => $content,
         'post_status' => 'publish',
-      ]);
-      update_post_meta($post_id, $post_type . '-id', $external_id);
+      ], true);
+
+      if ($result && !is_wp_error($result)) {
+        update_post_meta($result, $this->source_id_key($kind), $source_id);
+      }
     }
 
-    return $post_id;
+    if (!$result || is_wp_error($result)) {
+      error_log("Planning Center Importer: Could not save {$kind} item {$source_id}.");
+      return 0;
+    }
+
+    return (int) $result;
   }
 
-  public function cleanup_missing_posts($options) {
+  // Runs when Planning Center groups are no longer returned by the API. Imported posts are moved to the trash,
+  // never deleted outright, and nothing happens at all unless the full ID list was fetched cleanly.
+  public function cleanup_missing_posts($legacy_args = null) {
     error_log('Planning Center Importer: Starting cleanup of missing posts.');
 
     // Cleanup missing groups
     $group_endpoint = "https://api.planningcenteronline.com/groups/v2/groups";
-    $group_ids = $this->fetch_ids_from_api($group_endpoint, $options);
+    $group_ids = $this->fetch_ids_from_api($group_endpoint);
+
+    if ($group_ids === null) {
+      error_log('Planning Center Importer: Cleanup aborted. The group list could not be fetched.');
+      return;
+    }
+    if (empty($group_ids)) {
+      error_log('Planning Center Importer: Cleanup aborted. Planning Center returned no groups.');
+      return;
+    }
+
     $this->delete_missing_posts('groups', $group_ids);
 
     // Cleanup missing events
     /*$event_endpoint = "https://api.planningcenteronline.com/calendar/v2/events";
-    $event_ids = $this->fetch_instance_ids($event_endpoint, $options);
-    $this->delete_missing_posts('events', $event_ids);*/
+    $event_ids = $this->fetch_instance_ids($event_endpoint);
+    if (!empty($event_ids)) {
+      $this->delete_missing_posts('events', $event_ids);
+    }*/
   }
 
-  private function fetch_ids_from_api($endpoint, $options) {
-    $page = 1;
+  // Returns every id the endpoint lists, or null if any page failed (a partial list must never be used).
+  private function fetch_ids_from_api($endpoint) {
     $per_page = 100;
-    $has_more = true;
+    $max_pages = 500;
     $ids = [];
+    $url = $endpoint . (strpos($endpoint, '?') === false ? '?' : '&') . 'per_page=' . $per_page;
 
-    while ($has_more) {
+    for ($page = 1; $url && $page <= $max_pages; $page++) {
       error_log("Planning Center Importer: Fetching IDs from endpoint: {$endpoint} (Page: {$page})");
 
-      $response = wp_remote_get($endpoint, [
+      $response = wp_remote_get($url, [
         'headers' => [
-          'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
-        ],
-        'body' => [
-          'page' => $page,
-          'per_page' => $per_page,
+          'Authorization' => $this->auth_header(),
         ],
       ]);
 
-      // Check if the API returned data
-      if (isset($data['data']) && !empty($data['data'])) {
-        foreach ($data['data'] as $item) {
-          $ids[] = $item['id']; // Add the ID to the array
-        }
-
-        // Check if there's more data to paginate through
-        $has_more = isset($data['links']['next']) && !empty($data['links']['next']);
-        $page++;
-      } else {
-        $has_more = false;
+      if (is_wp_error($response) || (int) wp_remote_retrieve_response_code($response) !== 200) {
+        return null;
       }
+
+      $data = json_decode(wp_remote_retrieve_body($response), true);
+      if (!is_array($data) || !isset($data['data']) || !is_array($data['data'])) {
+        return null;
+      }
+
+      foreach ($data['data'] as $item) {
+        if (isset($item['id'])) {
+          $ids[] = (string) $item['id']; // Add the ID to the array
+        }
+      }
+
+      // Follow the API's own next link until there is none
+      $url = !empty($data['links']['next']) ? $data['links']['next'] : '';
+    }
+
+    // Ran out of pages before the API said it was done
+    if ($url) {
+      return null;
     }
 
     return $ids;
   }
 
-  private function fetch_instance_ids($endpoint, $options) {
-    $event_ids = $this->fetch_ids_from_api($endpoint, $options);
+  private function fetch_instance_ids($endpoint) {
+    $event_ids = $this->fetch_ids_from_api($endpoint);
+    if ($event_ids === null) {
+      return null;
+    }
     $instance_ids = [];
 
     foreach ($event_ids as $event_id) {
       $instance_endpoint = "https://api.planningcenteronline.com/calendar/v2/events/{$event_id}/event_instances?include=tags&filter=future";
-      $instanceResponse = $this->fetch_ids_from_api($instance_endpoint, $options); // Add the IDs to the array
+      $instanceResponse = $this->fetch_ids_from_api($instance_endpoint);
+      if ($instanceResponse === null) {
+        return null;
+      }
       $instance_ids = array_merge($instance_ids, $instanceResponse);
     }
 
     return $instance_ids;
   }
 
-  private function delete_missing_posts($post_type, $api_ids) {
-    error_log("Planning Center Importer: Deleting missing posts for post type: {$post_type}");
+  private function delete_missing_posts($kind, $api_ids) {
+    $post_type = $this->post_type_for($kind);
+    $meta_key = $this->source_id_key($kind);
+    error_log("Planning Center Importer: Checking for missing posts of post type: {$post_type}");
 
-    // Fetch all posts of the specified type
-    $args = [
+    // Only posts that carry a Planning Center id are candidates. Posts made by hand have no such meta and are never touched.
+    $imported = get_posts([
       'post_type'      => $post_type,
+      'post_status'    => ['publish', 'draft', 'pending', 'private', 'future'],
       'posts_per_page' => -1, // Get all posts
       'fields'         => 'ids', // Return only post IDs
-    ];
+      'meta_query'     => [
+        [
+          'key'     => $meta_key,
+          'compare' => 'EXISTS',
+        ],
+      ],
+    ]);
 
-    if($post_type === 'events') {
-      $args['meta_query'] = [
-        'key' => 'instance-id',
-        'value' => $api_ids,
-        'compare' => 'NOT IN',
-      ];
-    } else {
-      $args['meta_query'] = [
-        'key' => $post_type . '-id',
-        'value' => $api_ids,
-        'compare' => 'NOT IN',
-      ];
+    $api_ids = array_map('strval', $api_ids);
+    $missing_posts = [];
+    foreach ($imported as $post_id) {
+      $source_id = (string) get_post_meta($post_id, $meta_key, true);
+      if ($source_id !== '' && !in_array($source_id, $api_ids, true)) {
+        $missing_posts[] = $post_id;
+      }
     }
 
-    $query = new WP_Query($args);
-    $missing_posts = $query->posts;
+    if (empty($missing_posts)) {
+      return;
+    }
 
-    // Loop through and delete missing posts
+    // Safety stop: if most imported posts look missing, something is wrong with the data, not with the posts.
+    $max_fraction = (float) apply_filters('planning_center_cleanup_max_fraction', 0.5);
+    if (count($imported) >= 4 && count($missing_posts) > count($imported) * $max_fraction) {
+      error_log('Planning Center Importer: Cleanup aborted. ' . count($missing_posts) . ' of ' . count($imported) . " imported {$post_type} posts look missing, which is more than the safety limit.");
+      return;
+    }
+
+    // Loop through and trash missing posts (recoverable; a re-import restores them)
     foreach ($missing_posts as $missing_post_id) {
-      wp_delete_post($missing_post_id, true); // True for a permanent delete
-      error_log("Planning Center Importer: Deleted post ID {$missing_post_id} for post type: {$post_type}");
+      wp_trash_post($missing_post_id);
+      error_log("Planning Center Importer: Trashed post ID {$missing_post_id} for post type: {$post_type}");
+    }
+  }
+
+  // Webhook "destroyed": trash the posts that carry exactly this Planning Center id (an event id covers all its instances).
+  public function trash_posts_for_source($kind, $source_id) {
+    $source_id = (string) $source_id;
+    if ($source_id === '') {
+      return;
+    }
+
+    $meta_key = $kind === 'groups' ? 'group-id' : $this->event_id_key();
+    $post_ids = get_posts([
+      'post_type'      => $this->post_type_for($kind),
+      'post_status'    => ['publish', 'draft', 'pending', 'private', 'future'],
+      'posts_per_page' => -1, // Get all matching posts (important for event instances)
+      'fields'         => 'ids',
+      'meta_query'     => [
+        [
+          'key'   => $meta_key,
+          'value' => $source_id,
+        ],
+      ],
+    ]);
+
+    foreach ($post_ids as $post_id) {
+      wp_trash_post($post_id);
     }
   }
 
   public function manual_import() {
+    $actions = [
+      'planning_center_create_taxonomies',
+      'planning_center_manual_import',
+      'planning_center_manual_tag_assignment',
+      'planning_center_manual_tag_import',
+      'planning_center_manual_event_import',
+    ];
+    $requested = false;
+    foreach ($actions as $action) {
+      if (isset($_POST[$action])) {
+        $requested = true;
+        break;
+      }
+    }
+    if (!$requested) {
+      return;
+    }
+
+    // These buttons start imports and write posts: administrators only, and only from the settings page form.
+    if (!current_user_can('manage_options')) {
+      wp_die(esc_html__('You do not have permission to do this.'), '', ['response' => 403]);
+    }
+    check_admin_referer('planning_center_admin_action');
+
     if(isset($_POST['planning_center_create_taxonomies'])) {
       error_log('Planning Center Importer: Create taxonomies initiated.');
       $this->pull_group_tags();
@@ -571,8 +753,7 @@ class PlanningCenterImporter {
         // Add logic for manual event import
     if (isset($_POST['planning_center_manual_event_import'])) {
         error_log('Planning Center Importer: Manual event import initiated.');
-        $options = get_option($this->option_name); // Retrieve the API options
-        $this->import_events($options); // Directly call the import_events method
+        $this->import_events(); // Directly call the import_events method
         add_action('admin_notices', function() {
             echo '<div class="notice notice-success is-dismissible"><p>Manual event import completed successfully.</p></div>';
         });
@@ -584,7 +765,7 @@ class PlanningCenterImporter {
     $endpoint = "https://api.planningcenteronline.com/groups/v2/tag_groups";
     $response = wp_remote_get($endpoint, [
       'headers' => [
-        'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+        'Authorization' => $this->auth_header(),
       ],
     ]);
 
@@ -609,7 +790,7 @@ class PlanningCenterImporter {
     $endpoint = "https://api.planningcenteronline.com/calendar/v2/tag_groups";
     $response = wp_remote_get($endpoint, [
       'headers' => [
-        'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+        'Authorization' => $this->auth_header(),
       ],
     ]);
 
@@ -631,69 +812,66 @@ class PlanningCenterImporter {
   }
 
   private function fetch_and_assign_group_tags($group_id, $post_id) {
-    $options = get_option($this->option_name);
     $endpoint = "https://api.planningcenteronline.com/groups/v2/groups/{$group_id}/tags";
     $response = wp_remote_get($endpoint, [
       'headers' => [
-        'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+        'Authorization' => $this->auth_header(),
       ],
     ]);
 
+    // Keep the existing tags when the API call failed
+    if (is_wp_error($response)) {
+      error_log('Planning Center Importer: Error fetching group tags - ' . $response->get_error_message());
+      return;
+    }
+    if ((int) wp_remote_retrieve_response_code($response) !== 200) {
+      error_log('Planning Center Importer: Unexpected HTTP status fetching group tags for group ' . $group_id);
+      return;
+    }
+
     // Remove all taxonomies from the group
-    $taxonomies = get_object_taxonomies('groups');
+    $taxonomies = get_object_taxonomies($this->post_type_for('groups'));
     foreach ($taxonomies as $taxonomy) {
       wp_delete_object_term_relationships($post_id, $taxonomy);
     }
 
-    if (!is_wp_error($response)) {
-      $data = json_decode(wp_remote_retrieve_body($response), true);
-      if (!empty($data['data'])) {
-        foreach ($data['data'] as $tag) {
-          $tag_name = $tag['attributes']['name'];
-          $tag_id = $tag['id'];
+    $data = json_decode(wp_remote_retrieve_body($response), true);
+    if (!empty($data['data'])) {
+      foreach ($data['data'] as $tag) {
+        $tag_name = $tag['attributes']['name'];
+        $tag_id = $tag['id'];
 
-          // Fetch corresponding taxonomy for the tag group
-          $taxonomy = $this->get_taxonomy_for_tag_group($tag_id);
+        // Fetch corresponding taxonomy for the tag group
+        $taxonomy = $this->get_taxonomy_for_tag_group($tag_id);
 
-          // Assign tag to the group
-          if ($taxonomy && $tag_name) {
-            wp_set_object_terms($post_id, $tag_name, $taxonomy, true);  // Append the tag
-          }
+        // Assign tag to the group
+        if ($taxonomy && $tag_name) {
+          wp_set_object_terms($post_id, $tag_name, $taxonomy, true);  // Append the tag
         }
       }
-    } else {
-      error_log('Planning Center Importer: Error fetching group tags - ' . $response->get_error_message());
     }
   }
 
+  // Returns the event's tags, or an empty list when it has none or the call failed
   private function fetch_event_tags($event_id) {
-    $options = get_option($this->option_name);
     $endpoint = "https://api.planningcenteronline.com/calendar/v2/events/{$event_id}/tags";
     $response = wp_remote_get($endpoint, [
       'headers' => [
-        'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+        'Authorization' => $this->auth_header(),
       ],
     ]);
 
-    // Log the response before processing
-    error_log('Planning Center Importer: Event tags response - ' . print_r($response, true));
-
-
-    // Remove all taxonomies from the event
-    $taxonomies = get_object_taxonomies('events');
-    foreach ($taxonomies as $taxonomy) {
-      wp_delete_object_term_relationships($post_id, $taxonomy);
-    }
-
-    if (!is_wp_error($response)) {
-      $data = json_decode(wp_remote_retrieve_body($response), true);
-      if (!empty($data['data'])) {
-        $tags = $data['data'];
-        return $tags;
-      }
-    } else {
+    if (is_wp_error($response)) {
       error_log('Planning Center Importer: Error fetching event tags - ' . $response->get_error_message());
+      return [];
     }
+
+    $data = json_decode(wp_remote_retrieve_body($response), true);
+    if (!empty($data['data'])) {
+      return $data['data'];
+    }
+
+    return [];
   }
 
   private function map_tag_group_to_taxonomy($tag_group_id, $tag_group_name, $is_group = false) {
@@ -717,7 +895,7 @@ class PlanningCenterImporter {
     $options = get_option($this->option_name);
     $response = wp_remote_get($tags_endpoint, [
       'headers' => [
-        'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+        'Authorization' => $this->auth_header(),
       ],
     ]);
 
@@ -742,7 +920,7 @@ class PlanningCenterImporter {
           ]);
           if(!is_wp_error($term_id)) {
             // Add pco_id to term meta
-            update_term_meta($term_id, 'pco_id', $tag_id);
+            update_term_meta($term_id['term_id'], 'pco_id', $tag_id);
           }
         } else {
           $term = get_term_by('name', $tag_name, $taxonomy);
@@ -762,7 +940,7 @@ class PlanningCenterImporter {
 
     $response = wp_remote_get($endpoint, [
       'headers' => [
-          'Authorization' => 'Basic ' . base64_encode($options['app_id'] . ':' . $options['app_secret']),
+          'Authorization' => $this->auth_header(),
       ],
     ]);
 
@@ -805,16 +983,21 @@ class PlanningCenterImporter {
   // Assign tags to events
   public function assign_tags_to_events() {
     $events = get_posts([
-      'post_type' => 'events',
+      'post_type' => $this->post_type_for('events'),
       'posts_per_page' => -1,
       'post_status' => 'publish',
       'fields' => 'ids',
     ]);
 
-    foreach ($events as $event_id) {
-      $event_external_id = get_post_meta($event_id, 'event-id', true);
+    $tags_by_event = [];
+    foreach ($events as $post_id) {
+      $event_external_id = get_post_meta($post_id, $this->event_id_key(), true);
       if ($event_external_id) {
-        $this->fetch_event_instances($event_external_id, $event_id);  // Reuse event instance function to assign tags
+        // One tag lookup per Planning Center event, shared by all of its instance posts
+        if (!isset($tags_by_event[$event_external_id])) {
+          $tags_by_event[$event_external_id] = $this->fetch_event_tags($event_external_id);
+        }
+        $this->apply_event_tags($post_id, $tags_by_event[$event_external_id]);
       }
     }
 
@@ -826,13 +1009,19 @@ class PlanningCenterImporter {
     // Lookup the term_id from the database in the termmeta table where the meta_key is pco_id and meta_value is the tag_id
     global $wpdb;
     $term_id = $wpdb->get_var($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = 'pco_id' AND meta_value = %s", $tag_id));
+    if (!$term_id) {
+      return null; // Tag has not been imported yet (run Create Taxonomies)
+    }
     // Lookup the term by pco_id
-    $term = get_term($term_id);
+    $term = get_term((int) $term_id);
+    if (!$term || is_wp_error($term)) {
+      return null;
+    }
     return $term->taxonomy;
   }
 }
 
-new PlanningCenterImporter();
+PlanningCenterImporter::instance();
 
 // Clear any existing scheduled cron events
 if(wp_next_scheduled('planning_center_import_event_groups')) {
@@ -863,21 +1052,11 @@ register_deactivation_hook(__FILE__, function() {
 });
 
 // Action Scheduler hooks
-add_action('planning_center_import_groups', function($options) {
-  (new PlanningCenterImporter())->import_groups($options);
-});
-
-add_action('planning_center_import_events', function($options) {
-  (new PlanningCenterImporter())->import_events($options);
-});
-
-add_action('planning_center_assign_tags_to_imported_items', function($options) {
-  (new PlanningCenterImporter())->assign_tags_to_imported_items();
-});
-
+// (planning_center_import_groups/events and planning_center_assign_tags_to_imported_items are registered by the class constructor)
 add_action('admin_init', function() {
-  (new PlanningCenterImporter())->manual_import();
+  PlanningCenterImporter::instance()->manual_import();
 });
+
 
 // Add init hook to register all taxonomies that have group_ or event_ prefix
 add_action('init', function() {
@@ -917,36 +1096,50 @@ add_action('rest_api_init', function() {
   register_rest_route('planning-center/v1', '/webhook', [
     'methods'  => 'POST',
     'callback' => 'planning_center_webhook_handler',
-    'permission_callback' => '__return_true',  // Adjust as necessary
+    'permission_callback' => 'planning_center_webhook_permission',
   ]);
 });
 
+// Only requests signed by Planning Center get through. Everything else is rejected before the handler runs.
+function planning_center_webhook_permission(WP_REST_Request $request) {
+  $signature = (string) $request->get_header('X-PCO-Webhooks-Authenticity');
+
+  if (!planning_center_verify_signature($request->get_body(), $signature)) {
+    error_log('Planning Center Importer: Rejected a webhook request with a missing or invalid signature.');
+    return new WP_Error('planning_center_invalid_signature', 'Invalid webhook signature.', ['status' => 401]);
+  }
+
+  return true;
+}
+
 function planning_center_webhook_handler(WP_REST_Request $request) {
   $body = $request->get_json_params();
-  
-  // Log incoming request for debugging
-  error_log('Planning Center Webhook Received: ' . print_r($body, true));
 
   // Check if sync is enabled
   $options = get_option('planning_center_settings');
-  if (!isset($options['sync_enabled']) || !$options['sync_enabled']) {
+  if (!is_array($options) || empty($options['sync_enabled'])) {
     error_log('Planning Center Importer: Sync is disabled. Ignoring webhook.');
     return new WP_REST_Response('Sync disabled', 200);
   }
 
-  if ($body && isset($body['data'][0]['attributes']['payload'])) {
+  $delivery = is_array($body) ? ($body['data'][0]['attributes'] ?? null) : null;
+  $action = is_array($delivery) ? (string) ($delivery['name'] ?? '') : ''; // e.g., "groups.v2.events.group.updated"
+
+  // Log the event name only, never the payload
+  error_log('Planning Center Webhook Received: ' . $action);
+
+  if ($action !== '' && isset($delivery['payload'])) {
     // Parse the payload JSON string into an array
-    $payload = json_decode($body['data'][0]['attributes']['payload'], true);
-    
+    $payload = json_decode($delivery['payload'], true);
+
     if (!$payload || !isset($payload['data'])) {
       return new WP_REST_Response('Invalid payload format', 400);
     }
 
     $item = $payload['data'];
-    $action = $body['data'][0]['attributes']['name']; // e.g., "groups.v2.events.group.updated"
 
     $is_group = strpos($action, 'groups.v2') !== false;
-    $importer = new PlanningCenterImporter();
+    $importer = PlanningCenterImporter::instance();
 
     if (strpos($action, '.updated') !== false || strpos($action, '.created') !== false) {
       if ($is_group) {
@@ -957,32 +1150,24 @@ function planning_center_webhook_handler(WP_REST_Request $request) {
         $importer->import_single_event($item);
       }
     } elseif (strpos($action, '.destroyed') !== false) {
-      // Handle deletion
-      $existing_post = get_posts([
-        'post_type'  => $is_group ? 'groups' : 'events',
-        'meta_key'   => $is_group ? 'group-id' : 'event-id',
-        'meta_value' => $item['id'],
-        'posts_per_page' => -1, // Get all matching posts (important for event instances)
-      ]);
-
-      foreach ($existing_post as $post) {
-        wp_delete_post($post->ID, true);
-      }
+      // Handle deletion: only posts that carry this exact Planning Center id
+      $importer->trash_posts_for_source($is_group ? 'groups' : 'events', (string) ($item['id'] ?? ''));
     }
   }
 
   return new WP_REST_Response('Webhook processed', 200);
 }
 
-function verify_signature($body, $signature) {
-  //! It looks like there is no secret key in the webhook settings
-  // $options = get_option('planning_center_settings');
-  // $webhook_secret = $options['webhook_secret'] ?? '';
-  // if(empty($webhook_secret)) {
-  //   return false;
-  // }
+// True only when the X-PCO-Webhooks-Authenticity header is the HMAC-SHA256 of the raw request body,
+// keyed with the Webhook Secret setting. An empty secret or empty signature is always rejected.
+function planning_center_verify_signature($raw_body, $signature) {
+  $options = get_option('planning_center_settings');
+  $webhook_secret = is_array($options) ? (string) ($options['webhook_secret'] ?? '') : '';
 
-  // $computed_signature = hash_hmac('sha256', json_encode($body), $webhook_secret);
-  // return hash_equals($computed_signature, $signature);
-  return true;
+  if ($webhook_secret === '' || $signature === '') {
+    return false;
+  }
+
+  $computed_signature = hash_hmac('sha256', (string) $raw_body, $webhook_secret);
+  return hash_equals($computed_signature, strtolower(trim($signature)));
 }
