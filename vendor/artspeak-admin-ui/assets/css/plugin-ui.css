@@ -1,0 +1,1151 @@
+/* ArtSpeak plugin admin chrome (asp-). Spec: docs/plugin-ui.md */
+
+.asp-app,
+body.asp-app {
+	--asp-paper: #F1F0EA;
+	--asp-paper-raised: #F8F7F2;
+	--asp-ink: #211F1C;
+	--asp-muted: #6E6A5F;
+	--asp-line: #DAD6CB;
+	--asp-line-strong: #C7C2B4;
+	--asp-red: #B23A2E;
+	--asp-red-wash: #F4E4E0;
+	--asp-blue: #33507D;
+	--asp-blue-wash: #E4E9F0;
+	--asp-gold: #8C7226;
+	--asp-gold-wash: #F1EAD6;
+	--asp-gold-ink: #7A6320;
+	--asp-ink-hover: #39352E;
+	--asp-line-control: #8E897C;
+	--asp-red-hover: #962F25;
+	--asp-focus: var(--asp-blue);
+	--asp-radius: 5px;
+	--asp-radius-pill: 3px;
+	--asp-radius-tick: 2px;
+	--asp-radius-track: 10px;
+	--asp-shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.18);
+	--asp-space-4: 4px;
+	--asp-space-10: 10px;
+	--asp-space-12: 12px;
+	--asp-space-14: 14px;
+	--asp-space-16: 16px;
+	--asp-space-22: 22px;
+	--asp-space-24: 24px;
+	--asp-space-28: 28px;
+	--asp-space-32: 32px;
+	--asp-space-40: 40px;
+	--asp-space-44: 44px;
+}
+
+body.asp-app,
+body.asp-app #wpwrap,
+body.asp-app #wpcontent,
+body.asp-app #wpbody,
+body.asp-app #wpbody-content {
+	background: var(--asp-paper);
+	color: var(--asp-ink);
+}
+
+body.asp-app #wpcontent {
+	padding: 0;
+}
+
+body.asp-app #wpbody-content {
+	float: none;
+	padding-bottom: 48px;
+}
+
+body.asp-app #wpfooter {
+	display: none;
+}
+
+body.asp-app .asp-app {
+	margin: 0;
+}
+
+body.asp-app .notice,
+body.asp-app .updated,
+body.asp-app .error {
+	background: var(--asp-paper-raised);
+	border: 1px solid var(--asp-line-strong);
+	border-left: 3px solid var(--asp-red);
+	box-shadow: none;
+	margin: 16px 40px 0;
+}
+
+.asp-app {
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--asp-ink);
+	-webkit-font-smoothing: antialiased;
+}
+
+.asp-app a {
+	color: inherit;
+	text-decoration: none;
+}
+
+/* ---------- Masthead ---------- */
+
+.asp-masthead {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 24px;
+	padding: 28px 40px 18px;
+	border-bottom: 1px solid var(--asp-line-strong);
+	background: var(--asp-paper-raised);
+}
+
+.asp-masthead__title {
+	font-family: Fraunces, Georgia, serif;
+	font-weight: 500;
+	font-size: 26px;
+	letter-spacing: -0.01em;
+}
+
+.asp-masthead__title span {
+	font-style: italic;
+	font-weight: 400;
+	color: var(--asp-muted);
+	font-size: 16px;
+	margin-left: 10px;
+}
+
+.asp-masthead__nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 28px;
+	font-size: 13.5px;
+}
+
+.asp-masthead__link {
+	color: var(--asp-muted);
+	padding-bottom: 4px;
+	border-bottom: 2px solid transparent;
+}
+
+.asp-masthead__link:hover,
+.asp-masthead__link.is-active {
+	color: var(--asp-ink);
+}
+
+.asp-masthead__link.is-active {
+	border-bottom-color: var(--asp-red);
+	font-weight: 500;
+}
+
+/* ---------- Shell ---------- */
+
+.asp-shell {
+	display: flex;
+	max-width: 1180px;
+	margin: 0 auto;
+}
+
+.asp-toc {
+	width: 210px;
+	flex-shrink: 0;
+	padding: 36px 24px 40px 40px;
+	position: sticky;
+	top: 32px;
+	align-self: flex-start;
+}
+
+.asp-toc__label {
+	font-size: 11.5px;
+	color: var(--asp-muted);
+	margin-bottom: 10px;
+}
+
+.asp-toc__list {
+	list-style: none;
+	margin: 0 0 28px;
+	padding: 0;
+}
+
+.asp-toc__link {
+	display: block;
+	padding: 6px 0 6px 12px;
+	margin-left: -13px;
+	color: var(--asp-muted);
+	font-size: 13.5px;
+	border-left: 2px solid transparent;
+}
+
+.asp-toc__link:hover,
+.asp-toc__link.is-current {
+	color: var(--asp-ink);
+}
+
+.asp-toc__link.is-current {
+	border-left-color: var(--asp-red);
+	font-weight: 500;
+}
+
+.asp-toc__count {
+	color: var(--asp-muted);
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 11px;
+	margin-left: 5px;
+	font-weight: 400;
+}
+
+.asp-toc__divider {
+	border: none;
+	border-top: 1px solid var(--asp-line);
+	margin: 22px 0;
+}
+
+.asp-main {
+	flex: 1;
+	padding: 36px 40px 80px 32px;
+	min-width: 0;
+}
+
+/* ---------- Intro / field / search ---------- */
+
+.asp-intro {
+	max-width: 560px;
+	margin-bottom: 32px;
+}
+
+.asp-intro h1 {
+	font-family: Fraunces, Georgia, serif;
+	font-weight: 500;
+	font-size: 22px;
+	margin: 0 0 8px;
+	padding: 0;
+	color: var(--asp-ink);
+}
+
+.asp-intro p {
+	color: var(--asp-muted);
+	margin: 0;
+	font-size: 13.5px;
+}
+
+.asp-search {
+	margin: -12px 0 28px;
+	max-width: 320px;
+}
+
+.asp-search input {
+	width: 100%;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	font-size: 13.5px;
+	color: var(--asp-ink);
+	background: var(--asp-paper-raised);
+	border: 1px solid var(--asp-line-control);
+	border-radius: var(--asp-radius);
+	padding: 8px 12px;
+	box-shadow: none;
+}
+
+.asp-search input:focus {
+	border-color: var(--asp-ink);
+	outline: none;
+}
+
+.asp-field {
+	margin-bottom: 28px;
+	max-width: 420px;
+}
+
+.asp-field__label {
+	display: block;
+	font-weight: 500;
+	margin-bottom: 4px;
+}
+
+.asp-field__hint {
+	display: block;
+	color: var(--asp-muted);
+	font-size: 12.5px;
+	margin-bottom: 10px;
+}
+
+.asp-select {
+	width: 100%;
+	max-width: 320px;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	font-size: 13.5px;
+	color: var(--asp-ink);
+	background: var(--asp-paper-raised);
+	border: 1px solid var(--asp-line-control);
+	border-radius: var(--asp-radius);
+	padding: 8px 12px;
+	box-shadow: none;
+	line-height: 1.4;
+}
+
+.asp-select:focus {
+	border-color: var(--asp-ink);
+	outline: none;
+}
+
+.asp-meta {
+	color: var(--asp-muted);
+	font-size: 13px;
+	margin: 0 0 28px;
+}
+
+.asp-meta b,
+.asp-meta strong {
+	color: var(--asp-ink);
+	font-weight: 600;
+}
+
+/* ---------- Sections + rule rows ---------- */
+
+.asp-section {
+	margin-bottom: 44px;
+}
+
+.asp-section__head {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	cursor: pointer;
+	list-style: none;
+	margin-bottom: 4px;
+}
+
+.asp-section__head::-webkit-details-marker,
+.asp-section__head::marker {
+	display: none;
+	content: none;
+}
+
+.asp-section__chev {
+	width: 0;
+	height: 0;
+	border-left: 4px solid transparent;
+	border-right: 4px solid transparent;
+	border-top: 5px solid var(--asp-muted);
+	font-size: 0;
+	line-height: 0;
+	color: transparent;
+	flex-shrink: 0;
+	position: relative;
+	top: -1px;
+	transform-origin: 50% 35%;
+	transition: transform 0.18s ease;
+}
+
+.asp-section__head:focus {
+	outline: none;
+}
+
+.asp-section__head:focus-visible {
+	outline: 2px solid var(--asp-focus);
+	outline-offset: 3px;
+	border-radius: var(--asp-radius-tick);
+}
+
+.asp-section__head h2 {
+	font-family: Fraunces, Georgia, serif;
+	font-weight: 500;
+	font-size: 18px;
+	margin: 0;
+	padding: 0;
+	color: var(--asp-ink);
+}
+
+.asp-section__count {
+	color: var(--asp-muted);
+	font-size: 12.5px;
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.asp-section__body {
+	border-top: 1px solid var(--asp-line-strong);
+}
+
+.asp-section:not([open]) .asp-section__body {
+	border-top-color: transparent;
+}
+
+.asp-field input[type="text"],
+.asp-field input[type="password"],
+.asp-field input[type="url"],
+.asp-field input[type="email"],
+.asp-rule__fields > input[type="text"] {
+	width: 100%;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	font-size: 13.5px;
+	color: var(--asp-ink);
+	background: var(--asp-paper-raised);
+	border: 1px solid var(--asp-line-control);
+	border-radius: var(--asp-radius);
+	padding: 8px 12px;
+	box-shadow: none;
+	margin-bottom: 10px;
+}
+
+.asp-field input[type="file"] {
+	font-family: inherit;
+	font-size: 13.5px;
+	color: var(--asp-ink);
+	margin-bottom: 10px;
+}
+
+.asp-field input[type="text"]:focus,
+.asp-field input[type="password"]:focus,
+.asp-field input[type="url"]:focus,
+.asp-field input[type="email"]:focus,
+.asp-rule__fields > input[type="text"]:focus {
+	border-color: var(--asp-ink);
+	outline: none;
+}
+
+.asp-rule {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 0;
+	padding: 13px 4px 13px 14px;
+	border-bottom: 1px solid var(--asp-line);
+	position: relative;
+}
+
+.asp-rule__bar {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+}
+
+.asp-rule::before,
+.asp-finding::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	width: 3px;
+	border-radius: var(--asp-radius-tick);
+	background: var(--asp-line-strong);
+}
+
+.asp-rule::before {
+	top: 8px;
+	bottom: 8px;
+}
+
+.asp-rule.sev-fix::before,
+.asp-finding.sev-fix::before {
+	background: var(--asp-red);
+}
+
+.asp-rule.sev-warn::before,
+.asp-finding.sev-warn::before {
+	background: var(--asp-blue);
+}
+
+.asp-rule.sev-info::before,
+.asp-finding.sev-info::before {
+	background: var(--asp-gold);
+}
+
+.asp-rule__name {
+	font-weight: 500;
+	flex: 1;
+	min-width: 0;
+}
+
+.asp-rule__desc {
+	color: var(--asp-muted);
+	font-size: 12.5px;
+	display: block;
+	margin-top: 1px;
+	font-weight: 400;
+}
+
+.asp-pill {
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 11px;
+	padding: 3px 8px;
+	border-radius: var(--asp-radius-pill);
+	white-space: nowrap;
+}
+
+.asp-pill.fix {
+	background: var(--asp-red-wash);
+	color: var(--asp-red);
+}
+
+.asp-pill.warn {
+	background: var(--asp-blue-wash);
+	color: var(--asp-blue);
+}
+
+.asp-pill.info {
+	background: var(--asp-gold-wash);
+	color: var(--asp-gold-ink);
+}
+
+.asp-pill.site {
+	background: var(--asp-gold-wash);
+	color: var(--asp-gold-ink);
+}
+
+.asp-rule__edit {
+	margin: 4px 0 4px;
+}
+
+.asp-rule__edit > summary {
+	cursor: pointer;
+	color: var(--asp-muted);
+	font-size: 12.5px;
+	border-bottom: 1px dotted var(--asp-muted);
+	display: inline;
+	list-style: none;
+}
+
+.asp-rule__edit > summary::-webkit-details-marker,
+.asp-rule__edit > summary::marker {
+	display: none;
+	content: none;
+}
+
+.asp-rule__edit > summary:hover {
+	color: var(--asp-ink);
+	border-bottom-color: var(--asp-ink);
+}
+
+.asp-rule__fields {
+	display: grid;
+	gap: 4px;
+	padding: 12px 0 4px;
+	max-width: 520px;
+}
+
+.asp-rule__fields .asp-field {
+	margin-bottom: 14px;
+	max-width: none;
+}
+
+.asp-rule__actions {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	margin: 0 0 8px;
+}
+
+/* ---------- Toggle ---------- */
+
+.asp-toggle {
+	position: relative;
+	width: 34px;
+	height: 19px;
+	flex-shrink: 0;
+	display: inline-block;
+}
+
+.asp-toggle__input {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	margin: 0;
+	width: 100%;
+	height: 100%;
+	cursor: pointer;
+	z-index: 1;
+}
+
+.asp-toggle__track {
+	display: block;
+	width: 34px;
+	height: 19px;
+	border-radius: var(--asp-radius-track);
+	background: var(--asp-line-control);
+	position: relative;
+	transition: background 0.15s ease;
+	pointer-events: none;
+}
+
+.asp-toggle__track::after {
+	content: "";
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 15px;
+	height: 15px;
+	border-radius: 50%;
+	background: var(--asp-paper-raised);
+	transition: left 0.15s ease;
+	box-shadow: var(--asp-shadow-knob);
+}
+
+.asp-toggle__input:checked + .asp-toggle__track {
+	background: var(--asp-red);
+}
+
+.asp-toggle__input:checked + .asp-toggle__track::after {
+	left: 17px;
+}
+
+.asp-toggle__input:focus-visible + .asp-toggle__track {
+	outline: 2px solid var(--asp-focus);
+	outline-offset: 2px;
+}
+
+/* ---------- Glossary / buttons / findings ---------- */
+
+.asp-glossary {
+	border: 1px solid var(--asp-line-strong);
+	border-radius: var(--asp-radius);
+	background:
+		repeating-linear-gradient(
+			to bottom,
+			transparent 0,
+			transparent 30px,
+			var(--asp-line) 30px,
+			var(--asp-line) 31px
+		),
+		var(--asp-paper-raised);
+	padding: 14px 16px;
+	min-height: 260px;
+}
+
+.asp-glossary textarea {
+	width: 100%;
+	min-height: 250px;
+	border: none;
+	background: transparent;
+	resize: vertical;
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 13px;
+	line-height: 30px;
+	color: var(--asp-ink);
+	outline: none;
+	box-shadow: none;
+	padding: 0;
+	margin: 0;
+}
+
+.asp-glossary--compact {
+	min-height: 0;
+	padding: 8px 12px;
+	background: var(--asp-paper-raised);
+}
+
+.asp-glossary--compact textarea {
+	min-height: 88px;
+	line-height: 1.45;
+}
+
+.asp-hint {
+	color: var(--asp-muted);
+	font-size: 12px;
+	margin: 10px 0 20px;
+}
+
+.asp-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	font-weight: 500;
+	font-size: 13px;
+	padding: 9px 18px;
+	border-radius: var(--asp-radius);
+	border: none;
+	cursor: pointer;
+	background: var(--asp-ink);
+	color: var(--asp-paper);
+	text-decoration: none;
+	line-height: 1.3;
+	appearance: none;
+}
+
+.asp-btn:hover,
+.asp-btn:focus {
+	background: var(--asp-ink-hover);
+	color: var(--asp-paper);
+}
+
+.asp-btn--small {
+	padding: 6px 12px;
+	font-size: 12.5px;
+}
+
+.asp-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	margin-bottom: 22px;
+}
+
+.asp-finding {
+	display: flex;
+	gap: 16px;
+	padding: 16px 4px 16px 14px;
+	border-bottom: 1px solid var(--asp-line);
+	position: relative;
+}
+
+.asp-finding::before {
+	top: 14px;
+	bottom: 14px;
+}
+
+.asp-finding__main {
+	flex: 1;
+	min-width: 0;
+}
+
+.asp-finding__post {
+	font-weight: 500;
+	font-size: 13.5px;
+}
+
+.asp-finding__path {
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 11px;
+	color: var(--asp-muted);
+	margin-left: 8px;
+	font-weight: 400;
+}
+
+.asp-finding__rule {
+	color: var(--asp-muted);
+	font-size: 12.5px;
+	margin-top: 3px;
+}
+
+.asp-finding__text {
+	margin-top: 6px;
+	font-family: Fraunces, Georgia, serif;
+	font-size: 13.5px;
+	font-style: italic;
+	text-decoration: underline;
+	text-decoration-color: var(--asp-blue);
+	text-decoration-thickness: 1.5px;
+	text-underline-offset: 3px;
+}
+
+.asp-finding.sev-fix .asp-finding__text {
+	text-decoration-color: var(--asp-red);
+}
+
+.asp-finding.sev-info .asp-finding__text {
+	text-decoration-color: var(--asp-gold);
+}
+
+.asp-finding__actions {
+	flex-shrink: 0;
+	align-self: center;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.asp-finding__actions form {
+	display: inline;
+	margin: 0;
+}
+
+.asp-link {
+	font-size: 12.5px;
+	color: var(--asp-muted);
+	border: none;
+	border-bottom: 1px dotted var(--asp-muted);
+	background: none;
+	padding: 0;
+	cursor: pointer;
+	font-family: inherit;
+}
+
+.asp-link:hover {
+	color: var(--asp-ink);
+	border-bottom-color: var(--asp-ink);
+}
+
+.asp-empty {
+	color: var(--asp-muted);
+	font-size: 13.5px;
+	margin: 12px 0 0;
+}
+
+.asp-tools {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.asp-tools li {
+	margin: 0;
+}
+
+.asp-tools a.asp-rule:hover {
+	background: var(--asp-paper-raised);
+}
+
+/* ---------- Button states and variants ---------- */
+
+.asp-btn:focus-visible,
+.asp-link:focus-visible,
+.asp-rule__edit > summary:focus-visible {
+	outline: 2px solid var(--asp-focus);
+	outline-offset: 2px;
+}
+
+.asp-btn:disabled,
+.asp-btn[aria-disabled="true"] {
+	background: var(--asp-line-strong);
+	color: var(--asp-muted);
+	cursor: not-allowed;
+}
+
+.asp-btn--quiet {
+	background: transparent;
+	color: var(--asp-ink);
+	box-shadow: inset 0 0 0 1px var(--asp-line-control);
+}
+
+.asp-btn--quiet:hover,
+.asp-btn--quiet:focus {
+	background: var(--asp-paper-raised);
+	color: var(--asp-ink);
+}
+
+.asp-btn--danger {
+	background: var(--asp-red);
+	color: var(--asp-paper-raised);
+}
+
+.asp-btn--danger:hover,
+.asp-btn--danger:focus {
+	background: var(--asp-red-hover);
+	color: var(--asp-paper-raised);
+}
+
+/*
+ * Anchors styled as buttons. The `.asp-app a { color: inherit }` reset (0,1,1)
+ * outranks the single-class .asp-btn rules (0,1,0), so <a class="asp-btn">
+ * rendered ink text on the ink fill. Restate each variant's text color for <a>.
+ */
+.asp-app a.asp-btn,
+.asp-app a.asp-btn:hover,
+.asp-app a.asp-btn:focus {
+	color: var(--asp-paper);
+}
+
+.asp-app a.asp-btn--quiet,
+.asp-app a.asp-btn--quiet:hover,
+.asp-app a.asp-btn--quiet:focus {
+	color: var(--asp-ink);
+}
+
+.asp-app a.asp-btn--danger,
+.asp-app a.asp-btn--danger:hover,
+.asp-app a.asp-btn--danger:focus {
+	color: var(--asp-paper-raised);
+}
+
+.asp-app a.asp-btn[aria-disabled="true"],
+.asp-app a.asp-btn[aria-disabled="true"]:hover,
+.asp-app a.asp-btn[aria-disabled="true"]:focus {
+	color: var(--asp-muted);
+	pointer-events: none;
+}
+
+/* ---------- Choice (checkbox / radio) ---------- */
+
+.asp-choice {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--asp-space-10);
+	font-size: 13.5px;
+	color: var(--asp-ink);
+	margin: 0 0 var(--asp-space-10);
+	cursor: pointer;
+	max-width: 520px;
+}
+
+.asp-choice input[type="checkbox"],
+.asp-choice input[type="radio"] {
+	appearance: none;
+	-webkit-appearance: none;
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	min-width: 16px;
+	margin: 2px 0 0;
+	padding: 0;
+	display: grid;
+	place-content: center;
+	border: 1px solid var(--asp-line-control);
+	border-radius: var(--asp-radius-pill);
+	background: var(--asp-paper-raised);
+	box-shadow: none;
+	cursor: pointer;
+}
+
+.asp-choice input[type="radio"] {
+	border-radius: 50%;
+}
+
+.asp-choice input::before {
+	content: none !important;
+}
+
+.asp-choice input[type="checkbox"]:checked {
+	background: var(--asp-ink);
+	border-color: var(--asp-ink);
+}
+
+.asp-choice input[type="checkbox"]:checked::after {
+	content: "";
+	width: 8px;
+	height: 4px;
+	border-left: 2px solid var(--asp-paper-raised);
+	border-bottom: 2px solid var(--asp-paper-raised);
+	transform: translateY(-1px) rotate(-45deg);
+}
+
+.asp-choice input[type="radio"]:checked {
+	border: 5px solid var(--asp-ink);
+}
+
+.asp-choice input:focus-visible {
+	outline: 2px solid var(--asp-focus);
+	outline-offset: 2px;
+}
+
+.asp-choice input:disabled,
+.asp-choice input:disabled + .asp-choice__text {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.asp-choice__hint {
+	display: block;
+	color: var(--asp-muted);
+	font-size: 12.5px;
+	margin-top: 1px;
+}
+
+.asp-choice.is-danger .asp-choice__text {
+	color: var(--asp-red);
+}
+
+/* ---------- Table ---------- */
+
+.asp-table-wrap {
+	overflow-x: auto;
+	margin: 0 0 var(--asp-space-28);
+}
+
+.asp-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13.5px;
+	font-variant-numeric: tabular-nums;
+}
+
+.asp-table th {
+	text-align: left;
+	font-weight: 400;
+	font-size: 11.5px;
+	color: var(--asp-muted);
+	padding: 0 16px 8px 0;
+	border-bottom: 1px solid var(--asp-line-strong);
+	white-space: nowrap;
+}
+
+.asp-table td {
+	padding: 11px 16px 11px 0;
+	border-bottom: 1px solid var(--asp-line);
+	vertical-align: baseline;
+}
+
+.asp-table .is-num {
+	text-align: right;
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 12.5px;
+}
+
+.asp-table__mono {
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 11px;
+	color: var(--asp-muted);
+}
+
+.asp-table tbody tr:hover {
+	background: var(--asp-paper-raised);
+}
+
+/* ---------- Progress ---------- */
+
+.asp-progress {
+	max-width: 420px;
+	margin: 0 0 var(--asp-space-22);
+}
+
+.asp-progress__label {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	font-size: 13px;
+	color: var(--asp-muted);
+	margin-bottom: 6px;
+	font-variant-numeric: tabular-nums;
+}
+
+.asp-progress__label b {
+	color: var(--asp-ink);
+	font-weight: 600;
+}
+
+.asp-progress__bar {
+	appearance: none;
+	-webkit-appearance: none;
+	display: block;
+	width: 100%;
+	height: 4px;
+	border: none;
+	border-radius: var(--asp-radius-tick);
+	background: var(--asp-line);
+	color: var(--asp-ink);
+	overflow: hidden;
+}
+
+.asp-progress__bar::-webkit-progress-bar {
+	background: var(--asp-line);
+}
+
+.asp-progress__bar::-webkit-progress-value {
+	background: var(--asp-ink);
+}
+
+.asp-progress__bar::-moz-progress-bar {
+	background: var(--asp-ink);
+}
+
+/* ---------- Secret (password) ---------- */
+
+.asp-field input.asp-secret {
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	max-width: 420px;
+}
+
+.asp-field input.asp-secret[data-saved="1"]::placeholder {
+	color: var(--asp-muted);
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+/* ---------- Dialog (native <dialog>, confirmations) ---------- */
+
+.asp-dialog {
+	max-width: min(480px, calc(100vw - var(--asp-space-32)));
+	padding: var(--asp-space-24) var(--asp-space-28);
+	color: var(--asp-ink);
+	background: var(--asp-paper-raised);
+	border: 1px solid var(--asp-line-strong);
+	border-radius: var(--asp-radius);
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	font-size: 13.5px;
+}
+
+.asp-dialog::backdrop {
+	background: rgba(33, 31, 28, 0.4);
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+
+.asp-dialog.is-danger {
+	border-top: 3px solid var(--asp-red);
+}
+
+.asp-dialog__title {
+	margin: 0 0 var(--asp-space-12);
+	font-family: Fraunces, Georgia, serif;
+	font-size: 19px;
+	font-weight: 500;
+	line-height: 1.3;
+}
+
+.asp-dialog__actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--asp-space-10);
+	margin-top: var(--asp-space-22);
+}
+
+.asp-dialog form {
+	margin: 0;
+}
+
+/* ---------- Diff (what a fix will change) ---------- */
+
+.asp-diff {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+	margin-top: 6px;
+	font-family: Fraunces, Georgia, serif;
+	font-size: 13.5px;
+	font-style: italic;
+}
+
+.asp-diff del {
+	color: var(--asp-muted);
+	text-decoration: line-through;
+	text-decoration-color: var(--asp-red);
+	text-decoration-thickness: 1.5px;
+}
+
+.asp-diff ins {
+	color: var(--asp-ink);
+	text-decoration: none;
+	background: var(--asp-red-wash);
+	padding: 0 3px;
+	border-radius: var(--asp-radius-tick);
+}
+
+.asp-diff__arrow {
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-style: normal;
+	font-size: 11px;
+	color: var(--asp-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.asp-section__chev,
+	.asp-toggle__track,
+	.asp-toggle__track::after {
+		transition: none;
+	}
+}
+
+@media (max-width: 782px) {
+	.asp-masthead {
+		flex-direction: column;
+		align-items: flex-start;
+		padding: 20px 20px 14px;
+	}
+
+	.asp-shell {
+		flex-direction: column;
+	}
+
+	.asp-toc {
+		width: auto;
+		position: static;
+		padding: 20px 20px 0;
+	}
+
+	.asp-main {
+		padding: 24px 20px 48px;
+	}
+
+	body.asp-app .notice,
+	body.asp-app .updated,
+	body.asp-app .error {
+		margin: 12px 20px 0;
+	}
+}

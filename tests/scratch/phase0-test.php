@@ -6,7 +6,7 @@ $log = sys_get_temp_dir() . '/pco-sync-test.log'; @unlink($log);
 ini_set('log_errors', '1'); ini_set('error_log', $log);
 $SECRET_APP = 'APP-SECRET-zq81'; $SECRET_HOOK = 'HOOK-SECRET-k55';
 $imp = PlanningCenterImporter::instance();
-ok('plugin version header is 1.x', (bool) preg_match('/Version:\s*1\.\d+\.\d+/', file_get_contents(WP_PLUGIN_DIR . '/pco-sync/pco-sync.php')));
+ok('plugin version header is 1.x or 2.x', (bool) preg_match('/Version:\s*[12]\.\d+\.\d+/', file_get_contents(WP_PLUGIN_DIR . '/pco-sync/pco-sync.php')));
 ok('REST route registered', isset(rest_get_server()->get_routes()['/planning-center/v1/webhook']));
 $sig = fn($body, $secret) => hash_hmac('sha256', $body, $secret);
 

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ArtSpeak plugin UI — piece preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/plugin-ui.css">
+<style>
+  body.asp-app { margin: 0; }
+  .preview-note { max-width: 560px; color: var(--asp-muted); font-size: 13px; margin: 0 0 28px; }
+</style>
+</head>
+<body class="asp-app">
+<div class="asp-app">
+  <header class="asp-masthead">
+    <div class="asp-masthead__title">Plugin UI<span>shared admin chrome</span></div>
+    <nav class="asp-masthead__nav">
+      <a class="asp-masthead__link is-active" href="#pieces">Pieces</a>
+      <a class="asp-masthead__link" href="#composed">Composed</a>
+    </nav>
+  </header>
+  <div class="asp-shell">
+    <nav class="asp-toc">
+      <div class="asp-toc__label">On this page</div>
+      <ul class="asp-toc__list">
+        <li><a class="asp-toc__link is-current" href="#pieces">Pieces</a></li>
+        <li><a class="asp-toc__link" href="#composed">Composed</a></li>
+      </ul>
+      <hr class="asp-toc__divider">
+      <div class="asp-toc__label">Elsewhere</div>
+      <ul class="asp-toc__list">
+        <li><a class="asp-toc__link" href="../../docs/plugin-ui.md">Kit spec</a></li>
+      </ul>
+    </nav>
+    <main class="asp-main">
+      <div class="asp-intro" id="pieces">
+        <h1>Pieces</h1>
+        <p>Named chrome for ArtSpeak WordPress plugins. Compose these; do not restyle from scratch.</p>
+      </div>
+      <p class="preview-note">Tokens: paper / ink / muted / red–blue–gold severity. Type: Fraunces + IBM Plex Sans + IBM Plex Mono.</p>
+
+      <details class="asp-section" id="composed" open>
+        <summary class="asp-section__head">
+          <span class="asp-section__chev" aria-hidden="true">▾</span>
+          <h2>Rule rows</h2>
+          <span class="asp-section__count">3 rules</span>
+        </summary>
+        <div class="asp-section__body">
+          <div class="asp-rule sev-fix">
+            <div class="asp-rule__bar">
+              <div class="asp-rule__name">Mechanical fix<span class="asp-rule__desc">Safe to apply when site mode allows autofix.</span></div>
+              <span class="asp-pill site">This site</span>
+              <span class="asp-pill fix">fix</span>
+              <label class="asp-toggle">
+                <input class="asp-toggle__input" type="checkbox" checked>
+                <span class="asp-toggle__track"></span>
+              </label>
+            </div>
+            <details class="asp-rule__edit">
+              <summary>Edit for this site</summary>
+              <div class="asp-rule__fields">
+                <div class="asp-field">
+                  <label class="asp-field__label">Find</label>
+                  <span class="asp-field__hint">Catalog: okay</span>
+                  <input type="text" value="okay">
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="asp-rule sev-warn">
+            <div class="asp-rule__bar">
+              <div class="asp-rule__name">Judgment call<span class="asp-rule__desc">Flag only — never auto-applied.</span></div>
+              <span class="asp-pill warn">warn</span>
+              <label class="asp-toggle">
+                <input class="asp-toggle__input" type="checkbox" checked>
+                <span class="asp-toggle__track"></span>
+              </label>
+            </div>
+          </div>
+          <div class="asp-rule sev-info">
+            <div class="asp-rule__bar">
+              <div class="asp-rule__name">Reference note<span class="asp-rule__desc">Guidance, no enforcement.</span></div>
+              <span class="asp-pill info">info</span>
+              <label class="asp-toggle">
+                <input class="asp-toggle__input" type="checkbox">
+                <span class="asp-toggle__track"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div class="asp-toolbar">
+        <div class="asp-meta">Scanned <b>19 posts</b> · <b>1 finding</b></div>
+        <button type="button" class="asp-btn">Run scan</button>
+      </div>
+      <div class="asp-finding sev-warn">
+        <div class="asp-finding__main">
+          <span class="asp-finding__post">Quiz Results <span class="asp-finding__path">wp:title</span></span>
+          <div class="asp-finding__rule">Sentence case headings</div>
+          <div class="asp-finding__text">Quiz Results</div>
+        </div>
+        <div class="asp-finding__actions">
+          <span class="asp-link">Ignore</span>
+        </div>
+      </div>
+
+      <p class="asp-hint">Lined glossary below is the exceptions surface.</p>
+      <div class="asp-glossary">
+        <textarea placeholder="One phrase per line"></textarea>
+      </div>
+
+      <details class="asp-section" id="actions" open>
+        <summary class="asp-section__head">
+          <span class="asp-section__chev" aria-hidden="true"></span>
+          <h2>Actions and choices</h2>
+        </summary>
+        <div class="asp-section__body" style="padding-top: 18px;">
+          <div class="asp-rule__actions">
+            <button type="button" class="asp-btn">Import packet</button>
+            <button type="button" class="asp-btn asp-btn--quiet">Export packet</button>
+            <button type="button" class="asp-btn asp-btn--danger">Replace all rule edits</button>
+            <button type="button" class="asp-btn" disabled>Run scan</button>
+          </div>
+          <div class="asp-rule__actions">
+            <a class="asp-btn" href="#">Add link (anchor)</a>
+            <a class="asp-btn asp-btn--quiet" href="#">Quiet anchor</a>
+            <a class="asp-btn asp-btn--danger" href="#">Danger anchor</a>
+            <a class="asp-btn" href="#" aria-disabled="true">Disabled anchor</a>
+          </div>
+          <label class="asp-choice"><input type="checkbox" checked><span class="asp-choice__text">Ignore capitalization</span></label>
+          <label class="asp-choice is-danger"><input type="checkbox"><span class="asp-choice__text">I understand Replace overwrites rule edits that are not in this packet.</span></label>
+          <label class="asp-choice"><input type="radio" name="how" checked><span class="asp-choice__text">Merge<span class="asp-choice__hint">Packet wins on shared rules.</span></span></label>
+          <label class="asp-choice"><input type="radio" name="how"><span class="asp-choice__text">Replace<span class="asp-choice__hint">Replace all rule edits on this site.</span></span></label>
+        </div>
+      </details>
+
+      <details class="asp-section" id="secrets" open>
+        <summary class="asp-section__head">
+          <span class="asp-section__chev" aria-hidden="true"></span>
+          <h2>Secrets and confirmations</h2>
+        </summary>
+        <div class="asp-section__body" style="padding-top: 18px;">
+          <div class="asp-field">
+            <label class="asp-field__label" for="pv-secret-input">API secret</label>
+            <span class="asp-field__hint" id="pv-secret-hint">Saved secrets are never shown. Leave blank to keep.</span>
+            <input type="password" class="asp-secret" id="pv-secret-input" value="" autocomplete="new-password" spellcheck="false" placeholder="Saved. Leave blank to keep." aria-describedby="pv-secret-hint" data-saved="1">
+          </div>
+          <button class="asp-btn asp-btn--danger" type="button" command="show-modal" commandfor="pv-dialog">Turn on cleanup</button>
+          <dialog class="asp-dialog is-danger" id="pv-dialog" closedby="closerequest" aria-labelledby="pv-dialog-title">
+            <h2 class="asp-dialog__title" id="pv-dialog-title">Turn on cleanup?</h2>
+            <p>Posts that no longer exist in the source are moved to the trash. Nothing is deleted.</p>
+            <div class="asp-dialog__actions">
+              <button class="asp-btn asp-btn--quiet" type="button" command="close" commandfor="pv-dialog" autofocus>Cancel</button>
+              <button class="asp-btn asp-btn--danger" type="button" command="close" commandfor="pv-dialog" value="confirm">Turn on cleanup</button>
+            </div>
+          </dialog>
+        </div>
+      </details>
+
+      <details class="asp-section" id="records" open>
+        <summary class="asp-section__head">
+          <span class="asp-section__chev" aria-hidden="true"></span>
+          <h2>Records and progress</h2>
+        </summary>
+        <div class="asp-section__body" style="padding-top: 18px;">
+          <div class="asp-progress">
+            <div class="asp-progress__label"><span>Scanning <b>124</b> of <b>212</b> posts</span><span>58%</span></div>
+            <progress class="asp-progress__bar" max="212" value="124" aria-label="Scan progress">124 of 212</progress>
+          </div>
+          <div class="asp-table-wrap">
+            <table class="asp-table">
+              <thead><tr><th>Scan</th><th>Scope</th><th class="is-num">Posts</th><th class="is-num">Findings</th></tr></thead>
+              <tbody>
+                <tr><td>Example scan</td><td>Whole site <span class="asp-table__mono">wp · acf · bricks</span></td><td class="is-num">212</td><td class="is-num">14</td></tr>
+                <tr><td>Example scan</td><td>Pages <span class="asp-table__mono">wp</span></td><td class="is-num">19</td><td class="is-num">1</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="asp-finding sev-fix">
+            <div class="asp-finding__main">
+              <span class="asp-finding__post">Example post <span class="asp-finding__path">acf:hero_title</span></span>
+              <div class="asp-finding__rule">Use OK not okay</div>
+              <div class="asp-diff"><del>It is okay to come as you are.</del><span class="asp-diff__arrow" aria-hidden="true">→</span><ins>It is OK to come as you are.</ins></div>
+            </div>
+            <div class="asp-finding__actions"><button type="button" class="asp-btn asp-btn--small">Apply fix</button><button type="button" class="asp-link">Ignore</button></div>
+          </div>
+        </div>
+      </details>
+    </main>
+  </div>
+</div>
+</body>
+</html>
