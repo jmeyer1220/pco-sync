@@ -3,9 +3,25 @@
 Plugin Name: PCO Test Mock (scratch WordPress only)
 Description: Stubs Action Scheduler and answers every Planning Center HTTP request from $GLOBALS['pco_mock']. No live calls.
 */
+// PCO_REAL_AS=1 (tests/scratch/run-as.sh): no stubs, so the plugin loads its bundled Action Scheduler.
+if (!getenv('PCO_REAL_AS')) {
 if (!class_exists('ActionScheduler')) { class ActionScheduler {} }
 if (!function_exists('as_enqueue_async_action')) {
   function as_enqueue_async_action($hook, $args = [], $group = '') { $GLOBALS['as_calls'][] = [$hook, $args]; return 1; }
+}
+// In-memory recurring / single actions (one process only), enough for Sync\Schedule and Plugin::queue_run.
+if (!function_exists('as_schedule_recurring_action')) {
+  function as_schedule_recurring_action($ts, $interval, $hook, $args = [], $group = '') { $GLOBALS['as_store'][] = ['hook' => $hook, 'args' => $args, 'group' => $group, 'at' => $ts, 'interval' => $interval]; $GLOBALS['as_calls'][] = [$hook, $args, 'recurring']; return count($GLOBALS['as_store']); }
+  function as_schedule_single_action($ts, $hook, $args = [], $group = '') { $GLOBALS['as_store'][] = ['hook' => $hook, 'args' => $args, 'group' => $group, 'at' => $ts, 'interval' => 0]; $GLOBALS['as_calls'][] = [$hook, $args]; return count($GLOBALS['as_store']); }
+  function as_next_scheduled_action($hook, $args = null, $group = '') {
+    foreach ((array) ($GLOBALS['as_store'] ?? []) as $a) if ($a['hook'] === $hook && ($args === null || $a['args'] === $args) && ($group === '' || $a['group'] === $group)) return $a['at'];
+    return false;
+  }
+  function as_has_scheduled_action($hook, $args = null, $group = '') { return as_next_scheduled_action($hook, $args, $group) !== false; }
+  function as_unschedule_all_actions($hook, $args = [], $group = '') {
+    $GLOBALS['as_store'] = array_values(array_filter((array) ($GLOBALS['as_store'] ?? []), fn($a) => !($a['hook'] === $hook && $a['args'] === $args && ($group === '' || $a['group'] === $group))));
+  }
+}
 }
 // Living Springs post types, as the site registers them (scratch only).
 add_action('init', function() {

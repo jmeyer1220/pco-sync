@@ -29,12 +29,13 @@ final class Importer {
   }
 
   // Queues the import jobs. Action arguments are stored in plain text, so nothing secret is passed.
-  public function queue_all(): void {
+  // $ignore_switch: run even when automatic sync is off (an admin's explicit Sync now).
+  public function queue_all(bool $ignore_switch = false): void {
     if (!$this->settings->has_credentials()) {
       error_log('Planning Center Importer: Missing API credentials.');
       return;
     }
-    if (!$this->settings->sync_enabled()) {
+    if (!$ignore_switch && !$this->settings->sync_enabled()) {
       error_log('Planning Center Importer: Sync is disabled. Skipping import.');
       return;
     }
@@ -47,7 +48,9 @@ final class Importer {
     if (!empty($this->settings->raw()['import_events'])) {
       as_enqueue_async_action('planning_center_import_events');
     }
-    as_enqueue_async_action('planning_center_cleanup_missing_posts');
+    if ($this->settings->get('cleanup', 'trash') === 'trash') {
+      as_enqueue_async_action('planning_center_cleanup_missing_posts');
+    }
     error_log('Planning Center Importer: Scheduled group, event imports, and cleanup.');
   }
 

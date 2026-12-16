@@ -57,7 +57,8 @@ final class Command {
   public function status($args, $assoc) {
     $rows = [];
     foreach (array_slice($this->plugin->state->runs(), 0, 10) as $r) {
-      $rows[] = ['started' => $r['started'], 'trigger' => $r['trigger'], 'kind' => $r['kind'], 'mode' => $r['mode'], 'status' => $r['status'], 'created' => $r['counts']['created'], 'updated' => $r['counts']['updated'], 'unchanged' => $r['counts']['unchanged'], 'trashed' => $r['counts']['trashed'], 'api_calls' => $r['api_calls']];
+      $c = (array) ($r['counts'] ?? []);
+      $rows[] = ['started' => $r['started'] ?? '', 'trigger' => $r['trigger'] ?? '', 'kind' => $r['kind'] ?? '', 'mode' => $r['mode'] ?? '', 'status' => $r['status'] ?? '', 'created' => $c['created'] ?? 0, 'updated' => $c['updated'] ?? 0, 'unchanged' => $c['unchanged'] ?? 0, 'trashed' => $c['trashed'] ?? 0, 'api_calls' => $r['api_calls'] ?? 0];
     }
     if (!$rows) {
       \WP_CLI::log('No runs yet.');

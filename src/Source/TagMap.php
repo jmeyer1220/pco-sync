@@ -64,4 +64,39 @@ final class TagMap {
     unset($this->memo[$app]);
     delete_transient(self::cache_key($app));
   }
+
+  // Cached map only (no API call): what the admin screens show until someone refreshes.
+  public function cached(string $app): ?array {
+    $cached = get_transient(self::cache_key($app));
+    return is_array($cached) ? $cached : null;
+  }
+
+  // The church's group types [id => name] (Groups API /group_types), cached for a day like the tag map.
+  public function group_types(bool $refresh = false): ?array {
+    $key = 'pco_sync_grouptypes';
+    if (!$refresh) {
+      $cached = get_transient($key);
+      if (is_array($cached)) {
+        return $cached;
+      }
+    }
+    $items = $this->client->all_by_links(Client::BASE . '/groups/v2/group_types');
+    if ($items === null) {
+      return null;
+    }
+    $out = [];
+    foreach ($items as $item) {
+      $id = (string) ($item['id'] ?? '');
+      if ($id !== '') {
+        $out[$id] = (string) ($item['attributes']['name'] ?? '');
+      }
+    }
+    set_transient($key, $out, self::TTL);
+    return $out;
+  }
+
+  public function cached_group_types(): ?array {
+    $cached = get_transient('pco_sync_grouptypes');
+    return is_array($cached) ? $cached : null;
+  }
 }

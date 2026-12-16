@@ -1,13 +1,14 @@
 <?php
 namespace ArtSpeak\PcoSync;
 
-use ArtSpeak\PcoSync\Admin\SettingsPage;
+use ArtSpeak\PcoSync\Admin\App;
 use ArtSpeak\PcoSync\Api\Client;
 use ArtSpeak\PcoSync\Source\TagMap;
 use ArtSpeak\PcoSync\Store\Cleanup;
 use ArtSpeak\PcoSync\Store\Upserter;
 use ArtSpeak\PcoSync\Sync\Importer;
 use ArtSpeak\PcoSync\Sync\Runner;
+use ArtSpeak\PcoSync\Sync\Schedule;
 use ArtSpeak\PcoSync\Sync\State;
 use ArtSpeak\PcoSync\Taxonomy\Tags;
 use ArtSpeak\PcoSync\Webhook\Controller;
@@ -27,6 +28,8 @@ final class Plugin {
   public $tag_map;
   public $state;
   public $runner;
+  public $schedule;
+  public $migration;
 
   const RUN_HOOK = 'pco_sync_run';
   const WEBHOOK_DEBOUNCE = 60;
@@ -57,19 +60,11 @@ final class Plugin {
         $this->upserter->trash_for_source($kind, $id);
       }
     );
-    $this->admin = new SettingsPage($this->settings, [
-      'planning_center_create_taxonomies' => function () {
-        $this->tags->pull('groups');
-        $this->tags->pull('calendar');
-      },
-      'planning_center_manual_import' => [$this->importer, 'queue_all'],
-      'planning_center_manual_tag_assignment' => function () {
-        $this->tags->assign_tags_to_groups();
-        $this->tags->assign_tags_to_events();
-      },
-      'planning_center_manual_tag_import' => function () {},
-      'planning_center_manual_event_import' => [$this->importer, 'queue_events'],
-    ]);
+    $this->schedule = new Schedule($this->settings);
+    $this->migration = new Migration($this->settings, $this->state, $this->schedule);
+    // 2.0 admin screens. The five 1.x buttons (create taxonomies, manual import, tag assignment, tag import,
+    // event import) are retired: Sync now and Preview changes replace them.
+    $this->admin = new App($this);
   }
 
   // One pending run per (kind, mode, trigger); a burst of deliveries collapses into one sync.
@@ -89,11 +84,61 @@ final class Plugin {
     return false;
   }
 
+  // Every queued or scheduled run lands here. The master switch and the run lock always apply.
   public function handle_run_hook($kind = 'all', $mode = 'full', $trigger = 'schedule'): void {
-    if (!$this->settings->sync_enabled()) {
+    $kind = (string) $kind;
+    $mode = (string) $mode;
+    $trigger = (string) $trigger;
+    if ($trigger !== 'manual' && !$this->settings->sync_enabled()) {
       return;
     }
-    $this->runner->run((string) $kind, (string) $mode, false, (string) $trigger);
+    if ($this->settings->engine() !== 'v2') {
+      // 1.x compatible engine: a full run queues the 1.x import (one job per item). It has no quick sync.
+      if ($mode === 'full') {
+        $this->legacy_queue($trigger);
+      }
+      return;
+    }
+    $report = $this->runner->run($kind, $mode, false, $trigger);
+    if ($report['status'] === 'locked') {
+      $this->state->log_run(['started' => gmdate('c'), 'finished' => gmdate('c'), 'trigger' => $trigger, 'kind' => $kind, 'mode' => $mode, 'dry_run' => false, 'status' => 'locked', 'api_calls' => 0, 'errors' => ['Skipped: another sync was running.'], 'counts' => []]);
+      if (in_array($trigger, ['webhook', 'webhook_retry'], true) && function_exists('as_schedule_single_action')) {
+        // Do not lose a webhook's change: try again after the running sync (the lock expires after 15 minutes).
+        as_schedule_single_action(time() + self::WEBHOOK_DEBOUNCE, self::RUN_HOOK, [$kind, $mode, 'webhook_retry']);
+      }
+    }
+  }
+
+  private function legacy_queue(string $trigger): void {
+    // Sync now is an explicit request, so it runs even when automatic sync is off (as the 1.x button did).
+    $this->importer->queue_all($trigger === 'manual');
+    $this->state->log_run(['started' => gmdate('c'), 'finished' => gmdate('c'), 'trigger' => $trigger, 'kind' => 'all', 'mode' => 'full', 'dry_run' => false, 'status' => 'queued', 'api_calls' => 0, 'errors' => [], 'counts' => [], 'engine' => 'legacy']);
+  }
+
+  // Sync now: 2.0 queues one full run right away (background); 1.x compatible queues the 1.x import.
+  public function sync_now(): string {
+    if (!$this->settings->has_credentials()) {
+      return 'Add the Planning Center credentials on the Connection screen first.';
+    }
+    if ($this->settings->engine() !== 'v2') {
+      $this->legacy_queue('manual');
+      return 'Import queued. Groups' . ($this->settings->import_events() ? ' and events' : '') . ' update in the background over the next few minutes.';
+    }
+    if (function_exists('as_enqueue_async_action')) {
+      as_enqueue_async_action(self::RUN_HOOK, ['all', 'full', 'manual']);
+      return 'Full sync queued. It runs in the background; Activity shows the result.';
+    }
+    $report = $this->runner->run('all', 'full', false, 'manual');
+    return 'Sync finished: ' . $report['status'] . '.';
+  }
+
+  // Dry run of a full sync. Unlocks the schedule and cleanup settings only when Planning Center was read in full.
+  public function preview(): array {
+    $report = $this->runner->run('all', 'full', true, 'preview');
+    if ($report['api_calls'] > 0 && empty($report['read_failed']) && $report['status'] !== 'locked') {
+      $this->state->set_cursor('preview_at', gmdate('c'));
+    }
+    return $report;
   }
 
   // Register configured filter taxonomies that the site does not already have (label override, else PCO name).

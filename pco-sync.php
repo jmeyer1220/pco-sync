@@ -2,7 +2,7 @@
 /*
 Plugin Name: Planning Center Importer
 Description: Imports Planning Center Groups and Calendar events into WordPress posts.
-Version: 2.0.0-dev
+Version: 2.0.0-beta.1
 Author: ArtSpeak Creative
 Requires PHP: 7.4
 */
@@ -10,7 +10,7 @@ Requires PHP: 7.4
 if (!defined('ABSPATH')) exit;
 
 define('PCO_SYNC_FILE', __FILE__);
-define('PCO_SYNC_VERSION', '2.0.0-dev');
+define('PCO_SYNC_VERSION', '2.0.0-beta.1');
 
 // Include Action Scheduler library if not already included.
 // The bundled copy may sit in a versioned folder, so accept either layout.
@@ -44,8 +44,6 @@ class PlanningCenterImporter {
   public function __construct() {
     $this->plugin = new \ArtSpeak\PcoSync\Plugin();
 
-    add_action('admin_menu', [$this, 'add_settings_page']);
-    add_action('admin_init', [$this, 'register_settings']);
     add_action('init', [$this, 'register_custom_post_types']);
     add_action('planning_center_import_event_groups', [$this, 'import_data']);
 
@@ -61,10 +59,11 @@ class PlanningCenterImporter {
 
   public function sanitize_settings($input) { return $this->plugin->settings->sanitize($input); }
   public function post_type_for($kind) { return $this->plugin->settings->post_type_for((string) $kind); }
-  public function add_settings_page() { $this->plugin->admin->add_page(); }
-  public function register_settings() { $this->plugin->admin->register(); }
+  public function add_settings_page() { $this->plugin->admin->menu(); }
+  public function register_settings() { $this->plugin->admin->register_setting(); }
   public function settings_page() { $this->plugin->admin->render(); }
-  public function manual_import() { $this->plugin->admin->handle_post(); }
+  // The five 1.x admin buttons are retired in 2.0 (Sync now / Preview changes replace them). Kept as a no-op.
+  public function manual_import() {}
   public function register_custom_post_types() { $this->plugin->register_post_types(); }
   public function import_data() { $this->plugin->importer->queue_all(); }
 
@@ -92,10 +91,20 @@ class PlanningCenterImporter {
 PlanningCenterImporter::instance();
 
 if (is_admin()) {
-  \ArtSpeak\PcoSync\Admin\Kit::load(__FILE__);
+  PlanningCenterImporter::instance()->plugin()->admin->hooks(__FILE__);
 }
 
-// 1.x left WP-Cron hooks behind; they are cleared on load (scheduling returns in Phase 3 via Action Scheduler).
+// 1.x -> 2.0 settings upgrade (once), then keep the safety-net schedule in step with the settings.
+register_activation_hook(__FILE__, function () {
+  $plugin = PlanningCenterImporter::instance()->plugin();
+  $plugin->migration->maybe_run();
+  $plugin->schedule->ensure();
+});
+add_action('init', function () {
+  PlanningCenterImporter::instance()->plugin()->migration->maybe_run();
+}, 1);
+
+// 1.x left WP-Cron hooks behind; they are cleared on load (2.0 schedules through Action Scheduler, Sync\Schedule).
 if (wp_next_scheduled('planning_center_import_event_groups')) {
   wp_clear_scheduled_hook('planning_center_import_event_groups');
 }
@@ -106,10 +115,7 @@ if (wp_next_scheduled('planning_center_assign_tags_to_imported_items')) {
 register_deactivation_hook(__FILE__, function () {
   wp_clear_scheduled_hook('planning_center_import_event_groups');
   wp_clear_scheduled_hook('planning_center_assign_tags_to_imported_items');
-});
-
-add_action('admin_init', function () {
-  PlanningCenterImporter::instance()->manual_import();
+  PlanningCenterImporter::instance()->plugin()->schedule->clear();
 });
 
 // Register every group_* / event_* taxonomy that has terms.

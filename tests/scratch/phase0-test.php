@@ -122,28 +122,30 @@ ok('log is not empty (logging still works)', strlen($logtxt) > 100);
 ok('log contains neither secret nor option names', strpos($logtxt, $SECRET_APP) === false && strpos($logtxt, $SECRET_HOOK) === false && strpos($logtxt, 'app_secret') === false && strpos($logtxt, 'webhook_secret') === false);
 ok('log has no webhook payload dump', strpos($logtxt, 'EventDelivery') === false && strpos($logtxt, 'Eight') === false);
 
-// ---------- Admin buttons: capability + nonce ----------
+// ---------- Admin actions (2.0 screens): capability + per-action nonce ----------
+// The five 1.x buttons are retired; every change now goes through Admin\App::handle (admin-post.php).
 add_filter('wp_die_handler', fn() => function($m, $t = '', $a = []) { throw new Exception('wp_die'); });
 $admin = ($u = get_user_by('login', 'pcoadmin')) ? $u->ID : wp_insert_user(['user_login' => 'pcoadmin', 'user_pass' => 'x-scratch-pw', 'role' => 'administrator']);
 $sub = ($u = get_user_by('login', 'pcosub')) ? $u->ID : wp_insert_user(['user_login' => 'pcosub', 'user_pass' => 'x-scratch-pw', 'role' => 'subscriber']);
-$try = function() use ($imp) { try { $imp->manual_import(); return 'ran'; } catch (Exception $e) { return $e->getMessage(); } };
+$app = $imp->plugin()->admin;
+$try = function(array $post, string $action = 'pco_sync_action') use ($app) { $_POST = $post; $_REQUEST = $post; try { return $app->handle($action, $post); } catch (Exception $e) { return $e->getMessage(); } };
 t_reset();
 t_settings(['app_id' => 'id', 'app_secret' => $SECRET_APP, 'sync_enabled' => '1']);
-wp_set_current_user($sub); $_POST = ['planning_center_manual_import' => '1']; $_REQUEST = $_POST;
-ok('subscriber POST: blocked', $try() === 'wp_die' && empty($GLOBALS['as_calls']));
-wp_set_current_user(0);
-ok('logged-out POST: blocked', $try() === 'wp_die' && empty($GLOBALS['as_calls']));
-wp_set_current_user($admin);
-ok('admin without nonce: blocked', $try() === 'wp_die' && empty($GLOBALS['as_calls']));
-$_REQUEST = $_POST + ['_wpnonce' => 'bogus'];
-ok('admin with bad nonce: blocked', $try() === 'wp_die' && empty($GLOBALS['as_calls']));
-$_REQUEST = $_POST + ['_wpnonce' => wp_create_nonce('planning_center_admin_action')];
-ok('admin with valid nonce: runs', $try() === 'ran' && count($GLOBALS['as_calls']) === 2);
-$_POST = ['something_else' => '1']; $_REQUEST = $_POST; $GLOBALS['as_calls'] = [];
+$sync = ['op' => 'sync_now'];
 wp_set_current_user($sub);
-ok('unrelated POST by anyone: ignored, no die', $try() === 'ran' && empty($GLOBALS['as_calls']));
-ob_start(); $imp->settings_page(); $html = ob_get_clean();
-ok('settings page: every button form has its own nonce field', substr_count($html, 'name="_wpnonce"') >= 6, (string) substr_count($html, 'name="_wpnonce"'));
+ok('subscriber POST: blocked', $try($sync) === 'wp_die' && empty($GLOBALS['as_calls']));
+wp_set_current_user(0);
+ok('logged-out POST: blocked', $try($sync) === 'wp_die' && empty($GLOBALS['as_calls']));
+wp_set_current_user($admin);
+ok('admin without nonce: blocked', $try($sync) === 'wp_die' && empty($GLOBALS['as_calls']));
+ok('admin with bad nonce: blocked', $try($sync + ['_wpnonce' => 'bogus']) === 'wp_die' && empty($GLOBALS['as_calls']));
+ok('admin with another action\'s nonce: blocked', $try($sync + ['_wpnonce' => wp_create_nonce('pco_sync_action_preview')]) === 'wp_die' && empty($GLOBALS['as_calls']));
+$r = $try($sync + ['_wpnonce' => wp_create_nonce('pco_sync_action_sync_now')]);
+ok('admin with valid nonce: runs (1.x compatible engine queues the 1.x import)', is_string($r) && strpos($r, 'page=artspeak-pco-sync') !== false && count($GLOBALS['as_calls']) === 2, json_encode($r));
+$GLOBALS['as_calls'] = [];
+$_POST = ['planning_center_manual_import' => '1', '_wpnonce' => wp_create_nonce('planning_center_admin_action')]; $_REQUEST = $_POST;
+$imp->manual_import();
+ok('retired 1.x button POST: does nothing, even with the old nonce', empty($GLOBALS['as_calls']));
 $_POST = []; $_REQUEST = []; wp_set_current_user(0);
 
 // ---------- Enrollment parsing ("included" is not parallel to "data") ----------

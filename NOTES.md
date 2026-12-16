@@ -91,7 +91,7 @@ Covered: HMAC accept/reject cases, destroyed/updated webhooks, cleanup failure m
 - Tag mapping to ak_campus / ak_audience is not done (tags become group_* / event_* taxonomies).
 - Living Springs has no staging (lifeatlsc.wpenginepowered.com is the same install).
 
-## 2.0.0-dev (branch feat/2.0, local only)
+## 2.0 (branch feat/2.0, local only; now 2.0.0-beta.1)
 
 Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing has been pushed, merged or deployed. Every test uses mock Planning Center responses.
 
@@ -110,7 +110,7 @@ Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing
   - Mapping/GroupMapper, Mapping/EventMapper, Mapping/Filters.
   - Store/Upserter, Store/Cleanup, Taxonomy/Tags, Source/TagMap.
   - Sync/Importer (the 1.x flow), Sync/Runner (the v2 flow), Sync/State.
-  - Webhook/Controller, Admin/SettingsPage (1.x HTML, still unchanged), Admin/Kit, Cli/Command, Plugin.
+  - Webhook/Controller, Admin/App, Admin/Forms, Admin/Screens (2.0 screens; 1.x SettingsPage retired), Admin/Kit, Cli/Command, Plugin.
 - `vendor/artspeak-admin-ui/` is an unmodified copy of the kit. The source and commit are in `vendor/artspeak-admin-ui.SOURCE`. Change the kit in its own repo first, never this copy.
 
 ### Engine switch
@@ -141,7 +141,7 @@ Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing
   - A webhook upsert queues `pco_sync_run` (kind, delta, webhook), debounced 60 s through Action Scheduler.
   - Destroyed deliveries still trash inline.
   - The `webhook_last` cursor is stored.
-  - A scheduled reconcile is not built yet (Phase 3).
+  - The scheduled reconcile is Sync\Schedule (see Phases 3-5 below).
 - **State:**
   - Lock option `pco_sync_lock` (900 s TTL).
   - Cursors in `pco_sync_state`.
@@ -169,20 +169,74 @@ Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing
   - ak_event uses ak_audience and ak_campus. ak_group uses ak_ministry_area, ak_audience and ak_campus. All are empty on the site.
   - They are mapped through `group_filters` / `event_filters`. AK mode has no automatic taxonomies.
 
+### 2.0.0-beta.1: Phases 3-5 (branch feat/2.0, local only)
+**Phase 3: safety-net schedule** (`src/Sync/Schedule.php`)
+- Recurring Action Scheduler actions on hook `pco_sync_run`, group `pco-sync`:
+  - Daily full sync at `reconcile_time` (site time zone, default 03:00), args `[all, full, schedule]`.
+  - Hourly quick sync, args `[all, delta, schedule]`. 2.0 engine only.
+- `hourly_delta` takes `auto`, `on` or `off`. `auto` runs the hourly sync only when webhooks are off, meaning the 2.0 engine with no webhook secret.
+- Webhooks stay the primary trigger.
+- `ensure()` is idempotent and reschedules when the wanted schedule or time changes. Admin loads run `maybe_ensure()` (signature option `pco_sync_schedule_sig`); deactivation clears the schedule.
+- Every run goes through `Plugin::handle_run_hook`:
+  - The master switch applies to everything except manual runs.
+  - The run lock is respected. A locked run is logged with status `locked`.
+  - A locked webhook run is retried 60 s later as `webhook_retry`, so the change is not lost.
+  - With the 1.x engine, a scheduled full run queues the 1.x import (logged `queued`) and quick-sync requests are ignored.
+- Proved on the plugin's own bundled Action Scheduler 3.8.2 in the scratch DB (`tests/scratch/run-as.sh`). That test checks that the recurring rows exist, that `ActionScheduler::runner()->process_action()` runs the sync, that the next run gets queued, and that a held lock skips the run.
+
+**Phase 4: admin screens** (`src/Admin/App.php`, `Forms.php`, `Screens.php`). These replace `SettingsPage.php` and its five 1.x buttons.
+- Settings > Planning Center (`admin.php?page=artspeak-pco-sync`) has six screens. The five sub-screens are hidden routes (`artspeak-pco-sync-{connection,content,filters,schedule,activity}`), so kit assets and the `asp-app` body class apply. The old slug `planning-center-importer` redirects to Overview.
+- **Overview:** status rows, last run and errors, Sync now (native `<dialog>` confirm with the safe action autofocused), and Preview changes (dry run shown as kit diffs, stored for one hour per user).
+- **Connection:** secrets are masked (`asp-secret`, never echoed) and kept with `Settings::keep_or_replace`. Each has a remove checkbox. wp-config constants make their fields read-only. The screen also shows the webhook URL and has Test connection: one read per app, reporting the HTTP status only.
+- **What to sync:**
+  - Preset, applied through a dialog.
+  - Engine and post types.
+  - Group rules: open enrollment, public, group types, tags any/none. None is hard-coded.
+  - Event window (3-6 months), Church Center only, field map, provenance prefixes.
+- **Filters:** each PCO tag group (plus Group type) maps to a site taxonomy, "not a filter", or a new one named after the tag group. Filter label and per-term overrides are posted by PCO id and stored by PCO name. Legacy sites also get "Automatic (1.x)".
+- **Schedule & cleanup:** master switch, webhook status, daily time, hourly quick sync, cleanup on or off, and a stuck-lock clear behind a danger dialog.
+- **Activity:** the run table and the upgrade record.
+- Every change goes through `admin-post.php` (`pco_sync_save` per screen, `pco_sync_action` per op), with nonce `{action}_{screen|op}` and the manage_options capability.
+- Notices are kept per user in a transient, never in the URL.
+- `Settings::save()` bypasses the 1.x options.php sanitizer, which is still registered for compatibility.
+- Only kit pieces and native `<dialog>`/`<details>` are used: no screen CSS or JS, and the kit itself is unchanged.
+- **Preview gate:** the schedule and cleanup can be turned on only after a preview that read Planning Center in full. `State` cursor `preview_at` is set only when `read_failed` is false.
+
+**Phase 5: migration and presets** (`src/Migration.php`, `src/Presets.php`)
+- Option `pco_sync_schema` = 2. The migration runs once, on activation or the first `init`.
+- A 1.x option is matched to a preset:
+  - **Legacy:** harvest.church shape. Engine `legacy`, `group_rules` and `group_filters` left unset, so 1.x behaviour is unchanged.
+  - **AK:** use_source_meta or an ak_ post type. Engine `v2`, empty rules and filters, post types and prefix kept.
+- After migration, `schedule_enabled` is 0 and `cleanup` is `off`. The 1.x import no longer queues its cleanup job while cleanup is off, and `Store\Cleanup::run` does nothing then.
+- Credentials and `sync_enabled` are kept. The unused `frequency` is removed.
+- The record is saved in `pco_sync_migration` and contains no secrets.
+- A preset sets targets and the engine only. Credentials, schedule and cleanup are left alone. Switching to Legacy removes rules and filters.
+- Version is 2.0.0-beta.1.
+
+**New settings keys:** `preset`, `schedule_enabled`, `reconcile_time`, `hourly_delta` (and `cleanup` can be `off`).
+
 ### Unverified (needs a real PCO account, read-only)
 - The `fields[Group]=...,tag_ids` syntax. The fallback path is tested.
+- `/groups/v2/group_types` response shape (used for the rules and filters lists).
 - Webhook event names.
 - Whether instance-included tags equal event tags.
-- Whether editing a parent Event bumps the instance updated_at. If it doesn't, delta mode misses the change until the next full reconcile.
+- Whether a parent Event edit bumps the instance `updated_at`.
 - Real payload shapes, and MySQL (the scratch site uses SQLite).
+- Real WP-Cron and Action Scheduler queue-runner timing on a live host. The scratch test runs actions directly.
 
 ### Not built yet
-- Phase 3: recurring reconcile schedule and run-log retention UI.
-- Phase 4: admin screens on the kit (the 1.x settings page is still in use).
-- Phase 5: migration of harvest.church and Living Springs settings.
+- Run-log retention UI (the log keeps the last 50 runs).
+- Multi-site or multiple PCO accounts.
 
 ### Tests
 `tests/run-all.sh` runs:
-- Unit tests: 50 (Client, Mapping, Filters).
-- Scratch suites: phase0 58, phase1 45, ak 16, v2 50, cpt 4.
+- Unit tests: 68.
+- Scratch suites: phase0 58, phase1 45, ak 16, v2 50, phase3 24, migration 24, admin 48.
+- `as-real`: 10, on the bundled Action Scheduler.
+- `cpt`: 4.
 - A CLI dry-run smoke test.
+
+Screenshots: `tests/screens/shoot.sh` seeds the scratch site from mocks, serves it with `php -S`, logs in with headless Chrome (playwright-core installed outside the repo), saves PNGs to /workspace/pco-sync-shots/, and runs three end-to-end checks:
+- Connection save.
+- Preview with no PCO access (fails safely).
+- Forged nonce (403).

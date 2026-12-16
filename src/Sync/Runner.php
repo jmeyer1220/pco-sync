@@ -43,7 +43,7 @@ final class Runner {
     $calls_before = $this->client->calls();
     $this->report = [
       'started' => gmdate('c'), 'finished' => '', 'trigger' => $trigger, 'kind' => $kind, 'mode' => $mode,
-      'dry_run' => $dry_run, 'status' => 'ok', 'api_calls' => 0, 'errors' => [], 'changes' => [],
+      'dry_run' => $dry_run, 'status' => 'ok', 'api_calls' => 0, 'errors' => [], 'changes' => [], 'read_failed' => false,
       'counts' => ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0, 'locked' => 0, 'trashed' => 0, 'failed' => 0],
     ];
 
@@ -121,6 +121,7 @@ final class Runner {
     }
     if ($pages === null) {
       $this->report['errors'][] = 'Could not read the Planning Center group list.';
+      $this->report['read_failed'] = true;
       return;
     }
 
@@ -244,6 +245,7 @@ final class Runner {
     $pages = $this->client->pages_by_links($url);
     if ($pages === null) {
       $this->report['errors'][] = 'Could not read Planning Center event instances.';
+      $this->report['read_failed'] = true;
       return;
     }
 

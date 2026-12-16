@@ -9,6 +9,10 @@ function update_option($name, $value) { $GLOBALS['wp_options'][$name] = $value; 
 function sanitize_key($key) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $key)); }
 function sanitize_textarea_field($s) { return trim((string) $s); }
 function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower((string) $s)), '-'); }
+function sanitize_text_field($s) { return trim(strip_tags((string) $s)); }
+function wp_json_encode($v) { return json_encode($v); }
+if (!defined('DAY_IN_SECONDS')) define('DAY_IN_SECONDS', 86400);
+if (!defined('HOUR_IN_SECONDS')) define('HOUR_IN_SECONDS', 3600);
 function wp_timezone() { return new DateTimeZone('America/Chicago'); }
 function error_log_capture() { return $GLOBALS['logs'] ?? []; }
 class WP_Error { private $m; public function __construct($c = '', $m = '') { $this->m = $m; } public function get_error_message() { return $this->m; } }

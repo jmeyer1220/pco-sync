@@ -18,6 +18,9 @@ final class Cleanup {
   }
 
   public function run(): void {
+    if ($this->settings->get('cleanup', 'trash') !== 'trash') {
+      return; // cleanup is off (2.0 setting; off after the upgrade until a preview has run)
+    }
     error_log('Planning Center Importer: Starting cleanup of missing posts.');
 
     $groups = $this->client->all_by_links(Client::BASE . '/groups/v2/groups');

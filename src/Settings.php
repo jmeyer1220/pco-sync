@@ -34,7 +34,47 @@ public_church_center_web_url=ak_group_signup_url";
     'event_rules' => ['visible_in_church_center' => true],
     'group_tags_via' => 'fields',
     'cleanup' => 'trash',
+    // 2.0 admin: preset (legacy | ak), recurring safety-net schedule (off until a preview run after upgrade).
+    'preset' => 'legacy',
+    'schedule_enabled' => 0,
+    'reconcile_time' => '03:00',
+    'hourly_delta' => 'auto',
   ];
+
+  // Set while save() writes, so the 1.x options.php sanitizer does not reshape a full settings array.
+  private static $writing = false;
+
+  // Writes the whole settings array as given (2.0 screens and the migration clean their own input first).
+  public function save(array $all): bool {
+    self::$writing = true;
+    try {
+      return update_option(self::OPTION, $all);
+    } finally {
+      self::$writing = false;
+    }
+  }
+
+  // "Leave blank to keep" for secrets: blank keeps the saved value, $clear removes it, anything else replaces it.
+  public static function keep_or_replace($submitted, string $existing, bool $clear = false): string {
+    if ($clear) {
+      return '';
+    }
+    $submitted = is_string($submitted) ? trim($submitted) : '';
+    return $submitted === '' ? $existing : $submitted;
+  }
+
+  // Which credentials come from wp-config.php constants (those fields are read-only on the Connection screen).
+  public function from_constants(): array {
+    return ['app_id' => defined('PCO_SYNC_APP_ID'), 'app_secret' => defined('PCO_SYNC_SECRET'), 'webhook_secret' => defined('PCO_SYNC_WEBHOOK_SECRET')];
+  }
+
+  public function schedule_enabled(): bool {
+    return !empty($this->all()['schedule_enabled']);
+  }
+
+  public function preset(): string {
+    return $this->all()['preset'] === 'ak' ? 'ak' : 'legacy';
+  }
 
   // The option exactly as saved (secrets included). Empty array when unset or malformed.
   public function raw(): array {
@@ -149,6 +189,9 @@ public_church_center_web_url=ak_group_signup_url";
 
   // Keeps the saved settings (secrets included) as they are and cleans the target fields.
   public function sanitize($input): array {
+    if (self::$writing) {
+      return is_array($input) ? $input : $this->raw();
+    }
     $old = $this->raw();
     if (!is_array($input)) {
       return $old;
