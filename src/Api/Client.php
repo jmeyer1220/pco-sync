@@ -1,6 +1,8 @@
 <?php
 namespace ArtSpeak\PcoSync\Api;
 
+use ArtSpeak\PcoSync\Auth\PatProvider;
+use ArtSpeak\PcoSync\Auth\Provider;
 use ArtSpeak\PcoSync\Settings;
 
 if (!defined('ABSPATH')) exit;
@@ -17,13 +19,19 @@ final class Client {
   private $settings;
   private $transport;
   private $sleeper;
+  private $provider;
   private $calls = 0;
 
   // $transport: fn(string $url, array $args) => array|WP_Error, shaped like wp_remote_get. $sleeper: fn(int $seconds).
-  public function __construct(Settings $settings, ?callable $transport = null, ?callable $sleeper = null) {
+  public function __construct(Settings $settings, ?callable $transport = null, ?callable $sleeper = null, ?Provider $provider = null) {
     $this->settings = $settings;
     $this->transport = $transport ?: function ($url, $args) { return wp_remote_get($url, $args); };
     $this->sleeper = $sleeper ?: function ($seconds) { sleep((int) $seconds); };
+    $this->provider = $provider ?: new PatProvider($settings);
+  }
+
+  public function provider(): Provider {
+    return $this->provider;
   }
 
   // Requests made through this client (retries included).
@@ -32,16 +40,23 @@ final class Client {
   }
 
   public function auth_header(): string {
-    return 'Basic ' . base64_encode($this->settings->app_id() . ':' . $this->settings->app_secret());
+    return (string) ($this->provider->authorization_header() ?? '');
   }
 
   public function get(string $url): Response {
-    $headers = ['Authorization' => $this->auth_header()];
+    $auth = $this->provider->authorization_header();
+    if ($auth === null) {
+      $status = $this->provider->status();
+      $msg = (string) ($status['error_message'] ?? 'Missing Planning Center authorization.');
+      return new Response(0, null, $msg);
+    }
+    $headers = ['Authorization' => $auth];
     $version = $this->settings->api_version(self::app_of($url));
     if ($version !== '') {
       $headers['X-PCO-API-Version'] = $version;
     }
 
+    $retried_auth = false;
     for ($attempt = 0; ; $attempt++) {
       $this->calls++;
       $raw = call_user_func($this->transport, $url, ['headers' => $headers]);
@@ -50,6 +65,14 @@ final class Client {
       }
 
       $code = (int) wp_remote_retrieve_response_code($raw);
+      if ($code === 401 && !$retried_auth && $this->provider->refresh_on_unauthorized()) {
+        $retried_auth = true;
+        $next_auth = $this->provider->authorization_header();
+        if ($next_auth !== null) {
+          $headers['Authorization'] = $next_auth;
+          continue;
+        }
+      }
       if ($code === 429 && $attempt < self::MAX_RETRIES) {
         $wait = (int) self::header($raw, 'retry-after');
         call_user_func($this->sleeper, min(self::MAX_WAIT, max(1, $wait)));

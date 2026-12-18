@@ -52,9 +52,38 @@ final class Command {
   }
 
   /**
-   * Show the most recent sync runs.
+   * Show Planning Center connection status (no secrets or tokens).
+   */
+  public function connection($args, $assoc) {
+    $st = $this->plugin->provider()->status();
+    $rows = [
+      ['field' => 'auth_mode', 'value' => (string) ($st['mode'] ?? 'pat')],
+      ['field' => 'connected', 'value' => !empty($st['connected']) ? 'yes' : 'no'],
+      ['field' => 'status', 'value' => (string) ($st['status'] ?? 'unknown')],
+    ];
+    if (($st['mode'] ?? '') === 'oauth') {
+      foreach (['org_name', 'org_subdomain', 'connected_by', 'connected_at', 'refreshed_at', 'scope', 'bound_home'] as $k) {
+        if (($st[$k] ?? '') !== '') {
+          $rows[] = ['field' => $k, 'value' => (string) $st[$k]];
+        }
+      }
+      if (!empty($st['error_message'])) {
+        $rows[] = ['field' => 'note', 'value' => (string) $st['error_message']];
+      }
+    }
+    \WP_CLI\Utils\format_items('table', $rows, ['field', 'value']);
+  }
+
+  /**
+   * Show the connection summary and most recent sync runs.
    */
   public function status($args, $assoc) {
+    $st = $this->plugin->provider()->status();
+    $summary = sprintf('Connection: %s (%s)', (string) ($st['mode'] ?? 'pat'), (string) ($st['status'] ?? 'unknown'));
+    if (($st['mode'] ?? '') === 'oauth' && ($st['org_name'] ?? '') !== '') {
+      $summary .= ' · ' . (string) $st['org_name'];
+    }
+    \WP_CLI::log($summary);
     $rows = [];
     foreach (array_slice($this->plugin->state->runs(), 0, 10) as $r) {
       $c = (array) ($r['counts'] ?? []);

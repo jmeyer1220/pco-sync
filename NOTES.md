@@ -211,9 +211,14 @@ Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing
 - Credentials and `sync_enabled` are kept. The unused `frequency` is removed.
 - The record is saved in `pco_sync_migration` and contains no secrets.
 - A preset sets targets and the engine only. Credentials, schedule and cleanup are left alone. Switching to Legacy removes rules and filters.
-- Version is 2.0.0-beta.1.
+- Version is 2.0.0-beta.2.
 
-**New settings keys:** `preset`, `schedule_enabled`, `reconcile_time`, `hourly_delta` (and `cleanup` can be `off`).
+**New settings keys:** `preset`, `schedule_enabled`, `reconcile_time`, `hourly_delta`, `auth_mode` (`pat` default when missing; `oauth` when connected via OAuth; `PCO_SYNC_APP_ID` / `PCO_SYNC_SECRET` constants always force `pat`), and `cleanup` can be `off`.
+
+**OAuth 2.0 authentication (2.0.0-beta.2, `docs/OAUTH-SPEC.md`)**
+- Auth layer in `src/Auth/`: `Provider` interface, `PatProvider` (Basic auth), `OAuthProvider` (Bearer auth with proactive refresh at <300 s, single 401 retry, and clone guardrail), `TokenStore` (options `pco_sync_oauth` and `pco_sync_oauth_fp`, both non-autoloaded), `Crypto` (AEAD via libsodium XChaCha20-Poly1305 with OpenSSL AES-256-GCM fallback, keyed from `wp_salt('auth')`), `RefreshLock` (atomic `pco_sync_token_lock`, 60 s TTL, double-checked re-read after acquiring lock), `BrokerClient` (default `https://connect.artspeakcreative.com`, overridable via `PCO_SYNC_BROKER_URL` / `PCO_SYNC_OAUTH_BROKER` constants and `pco_sync_broker_url` filter; never ships a `client_secret`), and `ConnectController` (`admin_post_pco_sync_oauth_{connect,return,disconnect,use_pat,claim_site}` with `jti` replay transient).
+- Staging-clone guardrail: binds tokens to normalized `home_url()`, `wp_get_environment_type()`, and `pco_sync_oauth_fp`, plus `PCO_SYNC_OAUTH_PAUSE` constant override. On mismatch, pauses without calling the broker and offers "Connect this site separately" or "This is the live site (it moved)" behind a native `<dialog>`.
+- Connection screen (`src/Admin/Screens.php`) renders Disconnected (OAuth primary), Connected (OAuth), Connected (PAT), Needs reconnect, and Paused (copied site) states, keeping PAT inside a collapsible `<details>` Advanced block. `wp pco status` shows connection summary and `wp pco connection` prints connection health (never tokens or secrets).
 
 ### Unverified (needs a real PCO account, read-only)
 - The `fields[Group]=...,tag_ids` syntax. The fallback path is tested.
@@ -223,6 +228,7 @@ Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing
 - Whether a parent Event edit bumps the instance `updated_at`.
 - Real payload shapes, and MySQL (the scratch site uses SQLite).
 - Real WP-Cron and Action Scheduler queue-runner timing on a live host. The scratch test runs actions directly.
+- Live Planning Center OAuth flow against the ArtSpeak broker (`https://connect.artspeakcreative.com`): connect, consent scopes (`groups calendar`), token rotation after 2 h, disconnect/revoke, and whether a second OAuth grant for the same PCO user leaves the first grant valid.
 
 ### Not built yet
 - Run-log retention UI (the log keeps the last 50 runs).
@@ -230,8 +236,8 @@ Jonathan's decisions of 2026-12-15 are recorded in docs/PROPOSAL-2.0.md. Nothing
 
 ### Tests
 `tests/run-all.sh` runs:
-- Unit tests: 68.
-- Scratch suites: phase0 58, phase1 45, ak 16, v2 50, phase3 24, migration 24, admin 48.
+- Unit tests: 105 (includes 37 OAuth unit tests).
+- Scratch suites: phase0 58, phase1 45, ak 16, v2 50, phase3 24, migration 24, admin 48, oauth 24.
 - `as-real`: 10, on the bundled Action Scheduler.
 - `cpt`: 4.
 - A CLI dry-run smoke test.

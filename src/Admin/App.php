@@ -2,6 +2,7 @@
 namespace ArtSpeak\PcoSync\Admin;
 
 use ArtSpeak\PcoSync\Api\Client;
+use ArtSpeak\PcoSync\Auth\TokenStore;
 use ArtSpeak\PcoSync\Plugin;
 use ArtSpeak\PcoSync\Presets;
 use ArtSpeak\PcoSync\Settings;
@@ -22,7 +23,7 @@ final class App {
     'schedule' => ['artspeak-pco-sync-schedule', 'Schedule & cleanup'],
     'activity' => ['artspeak-pco-sync-activity', 'Activity'],
   ];
-  const OPS = ['sync_now', 'preview', 'test_connection', 'refresh_tags', 'apply_preset', 'clear_lock', 'clear_preview'];
+  const OPS = ['sync_now', 'preview', 'test_connection', 'refresh_tags', 'apply_preset', 'clear_lock', 'clear_preview', 'oauth_disconnect', 'use_pat', 'claim_site'];
   const PREVIEW_TTL = HOUR_IN_SECONDS;
 
   private $plugin;
@@ -38,6 +39,7 @@ final class App {
     add_action('admin_init', [$this, 'register_setting']);
     add_action('admin_post_pco_sync_save', [$this, 'post_save']);
     add_action('admin_post_pco_sync_action', [$this, 'post_action']);
+    $this->plugin->connect->hooks();
     add_action('admin_init', [$this->plugin->schedule, 'maybe_ensure']);
     if ($this->kit) {
       add_action('admin_enqueue_scripts', ['\ArtSpeak\Framework\UI\Panel', 'enqueue']);
@@ -206,14 +208,30 @@ final class App {
         $p->state->release_lock();
         $this->notice('ok', 'Sync lock cleared.');
         break;
+      case 'oauth_disconnect':
+        $p->connect->handle_disconnect(get_current_user_id(), $post, false);
+        break;
+      case 'use_pat':
+        $p->connect->handle_use_pat(get_current_user_id(), $post, false);
+        break;
+      case 'claim_site':
+        $p->connect->handle_claim_site(get_current_user_id(), $post, false);
+        break;
     }
   }
 
   // One small read per app. Reports the HTTP status only, never the response body.
   public function test_connection(): array {
     $p = $this->plugin;
+    $is_oauth = $p->settings->auth_mode() === 'oauth';
+    if ($is_oauth) {
+      $st = $p->provider()->status();
+      if (in_array($st['status'] ?? '', [TokenStore::STATUS_PAUSED_CLONE, TokenStore::STATUS_NEEDS_RECONNECT], true)) {
+        return [['error', (string) ($st['error_message'] ?: 'Reconnect Planning Center on this screen.')]];
+      }
+    }
     if (!$p->settings->has_credentials()) {
-      return [['error', 'Add the Application ID and Secret first.']];
+      return [['error', $is_oauth ? 'Connect to Planning Center first.' : 'Add the Application ID and Secret first.']];
     }
     $out = [];
     $apps = ['Groups' => '/groups/v2/groups?per_page=1'];
@@ -225,9 +243,28 @@ final class App {
       if ($res->ok()) {
         $out[] = ['ok', "{$name}: connected."];
       } elseif ($res->is_transport_error()) {
+        if ($is_oauth) {
+          $after = $p->provider()->status();
+          if (($after['status'] ?? '') === TokenStore::STATUS_BROKER_UNREACHABLE) {
+            $out[] = ['error', "{$name}: could not reach the ArtSpeak connection service."];
+            continue;
+          }
+          if (($after['status'] ?? '') === TokenStore::STATUS_NEEDS_RECONNECT) {
+            $out[] = ['error', "{$name}: Planning Center access has expired or was removed. Reconnect to resume syncing."];
+            continue;
+          }
+        }
         $out[] = ['error', "{$name}: could not reach Planning Center."];
       } elseif (in_array($res->code, [401, 403], true)) {
-        $out[] = ['error', "{$name}: Planning Center refused the credentials (HTTP {$res->code}). Check the Application ID and Secret, and that the token can read {$name}."];
+        if ($is_oauth) {
+          if ($res->code === 401) {
+            $out[] = ['error', "{$name}: Planning Center refused the connection (HTTP 401). Reconnect on this screen."];
+          } else {
+            $out[] = ['error', "{$name}: Planning Center refused access to {$name} (HTTP 403). Check that the connected Planning Center user can read {$name}."];
+          }
+        } else {
+          $out[] = ['error', "{$name}: Planning Center refused the credentials (HTTP {$res->code}). Check the Application ID and Secret, and that the token can read {$name}."];
+        }
       } else {
         $out[] = ['error', "{$name}: Planning Center answered HTTP {$res->code}."];
       }

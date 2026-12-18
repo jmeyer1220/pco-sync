@@ -1,6 +1,9 @@
 <?php
 namespace ArtSpeak\PcoSync;
 
+use ArtSpeak\PcoSync\Auth\Crypto;
+use ArtSpeak\PcoSync\Auth\TokenStore;
+
 if (!defined('ABSPATH')) exit;
 
 // Settings repository: the one place that reads and cleans option planning_center_settings.
@@ -43,6 +46,12 @@ public_church_center_web_url=ak_group_signup_url";
 
   // Set while save() writes, so the 1.x options.php sanitizer does not reshape a full settings array.
   private static $writing = false;
+
+  private $token_store;
+
+  public function __construct(?TokenStore $token_store = null) {
+    $this->token_store = $token_store;
+  }
 
   // Writes the whole settings array as given (2.0 screens and the migration clean their own input first).
   public function save(array $all): bool {
@@ -105,8 +114,24 @@ public_church_center_web_url=ak_group_signup_url";
     return defined('PCO_SYNC_WEBHOOK_SECRET') ? (string) PCO_SYNC_WEBHOOK_SECRET : (string) ($this->raw()['webhook_secret'] ?? '');
   }
 
-  public function has_credentials(): bool {
+  // Missing auth_mode defaults to 'pat'; wp-config.php PAT constants always force 'pat'.
+  public function auth_mode(): string {
+    if (defined('PCO_SYNC_APP_ID') || defined('PCO_SYNC_SECRET')) {
+      return 'pat';
+    }
+    return ($this->raw()['auth_mode'] ?? '') === 'oauth' ? 'oauth' : 'pat';
+  }
+
+  public function has_pat_credentials(): bool {
     return $this->app_id() !== '' && $this->app_secret() !== '';
+  }
+
+  public function has_credentials(): bool {
+    if ($this->auth_mode() === 'oauth') {
+      $store = $this->token_store ?: new TokenStore(new Crypto());
+      return $store->has_connection();
+    }
+    return $this->has_pat_credentials();
   }
 
   public function sync_enabled(): bool {

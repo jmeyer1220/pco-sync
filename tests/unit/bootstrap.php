@@ -4,8 +4,16 @@ declare(strict_types=1);
 define('ABSPATH', __DIR__ . '/');
 
 $GLOBALS['wp_options'] = [];
-function get_option($name, $default = false) { return $GLOBALS['wp_options'][$name] ?? $default; }
-function update_option($name, $value) { $GLOBALS['wp_options'][$name] = $value; return true; }
+$GLOBALS['wp_options_autoload'] = [];
+$GLOBALS['wp_filters'] = [];
+function get_option($name, $default = false) { return array_key_exists($name, $GLOBALS['wp_options']) ? $GLOBALS['wp_options'][$name] : $default; }
+function add_option($name, $value = '', $deprecated = '', $autoload = 'yes') { if (array_key_exists($name, $GLOBALS['wp_options'])) return false; $GLOBALS['wp_options'][$name] = $value; $GLOBALS['wp_options_autoload'][$name] = $autoload; return true; }
+function update_option($name, $value, $autoload = null) { $GLOBALS['wp_options'][$name] = $value; if ($autoload !== null) $GLOBALS['wp_options_autoload'][$name] = $autoload; return true; }
+function delete_option($name) { unset($GLOBALS['wp_options'][$name], $GLOBALS['wp_options_autoload'][$name]); return true; }
+function wp_salt($scheme = 'auth') { return 'unit-test-salt-' . $scheme; }
+function apply_filters($tag, $value) { foreach (($GLOBALS['wp_filters'][$tag] ?? []) as $fn) { $value = $fn($value); } return $value; }
+function home_url($path = '') { return 'https://church.example.org' . $path; }
+function wp_get_environment_type() { return 'production'; }
 function sanitize_key($key) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $key)); }
 function sanitize_textarea_field($s) { return trim((string) $s); }
 function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower((string) $s)), '-'); }

@@ -11,6 +11,7 @@ use ArtSpeak\Framework\UI\Section;
 use ArtSpeak\Framework\UI\SelectField;
 use ArtSpeak\Framework\UI\Table;
 use ArtSpeak\Framework\UI\TextField;
+use ArtSpeak\PcoSync\Auth\TokenStore;
 use ArtSpeak\PcoSync\Mapping\Filters;
 use ArtSpeak\PcoSync\Plugin;
 use ArtSpeak\PcoSync\Presets;
@@ -69,7 +70,7 @@ final class Screens {
   private function toc(string $screen): array {
     $items = [
       'overview' => ['status' => 'Status', 'preview' => 'Preview changes', 'last-run' => 'Last run'],
-      'connection' => ['credentials' => 'Credentials', 'webhook' => 'Webhook', 'test' => 'Test connection'],
+      'connection' => ['account' => 'Account', 'webhook' => 'Webhook', 'advanced' => 'Advanced'],
       'content' => ['preset' => 'Preset', 'engine' => 'Sync engine', 'targets' => 'Where posts go', 'groups' => 'Groups', 'events' => 'Events', 'advanced' => 'Advanced'],
       'filters' => ['filters-groups' => 'Group filters', 'filters-events' => 'Event filters'],
       'schedule' => ['automatic' => 'Automatic sync', 'webhooks' => 'Webhooks', 'safety-net' => 'Safety-net schedule', 'cleanup' => 'Cleanup'],
@@ -203,8 +204,18 @@ final class Screens {
     $last = $runs[0] ?? null;
     $next = $this->p->schedule->next_runs();
 
-    if (!$s->has_credentials()) {
-      $this->note('warn', 'Add your Planning Center Application ID and Secret on the Connection screen to start.', 'Not connected');
+    $auth_status = $this->p->provider()->status();
+    if ($s->auth_mode() === 'oauth' && ($auth_status['status'] ?? '') === TokenStore::STATUS_PAUSED_CLONE) {
+      $bound = (string) ($auth_status['bound_home'] ?? '');
+      $this->note('warn', ($auth_status['pause_reason'] ?? '') === 'constant'
+        ? 'Planning Center OAuth is paused on this site by PCO_SYNC_OAUTH_PAUSE in wp-config.php.'
+        : 'This site is a copy of ' . ($bound !== '' ? $bound : 'another site') . '. Planning Center sync is paused here so it cannot disconnect the live site.', 'Sync paused (copied site)');
+    } elseif ($s->auth_mode() === 'oauth' && ($auth_status['status'] ?? '') === TokenStore::STATUS_NEEDS_RECONNECT) {
+      $this->note('fix', 'Planning Center access has expired or was removed. Reconnect to resume syncing.', 'Needs reconnect');
+    } elseif ($s->auth_mode() === 'oauth' && ($auth_status['status'] ?? '') === TokenStore::STATUS_BROKER_UNREACHABLE) {
+      $this->note('warn', 'Could not reach the ArtSpeak connection service.', 'Connection service unreachable');
+    } elseif (!$s->has_credentials()) {
+      $this->note('warn', 'Connect your Planning Center account on the Connection screen to start.', 'Not connected');
     }
     if (!$this->previewed()) {
       $this->note('warn', 'Run Preview changes to see what a full sync would do. The schedule and cleanup stay off until a preview has run.', 'Preview first');
@@ -302,13 +313,133 @@ final class Screens {
 
   // ---------------- Connection ----------------
 
+  private function oauth_form(string $action, string $label, array $args = []): void {
+    $id = (string) ($args['id'] ?? '');
+    printf('<form method="post" action="%s"%s>', esc_url(admin_url('admin-post.php')), $id !== '' ? ' id="' . esc_attr($id) . '"' : '');
+    $this->hidden('action', 'pco_sync_oauth_' . $action);
+    wp_nonce_field('pco_sync_oauth_' . $action);
+    if (empty($args['no_button'])) {
+      Button::render(['label' => $label, 'variant' => (string) ($args['variant'] ?? 'primary')]);
+    }
+    echo '</form>';
+  }
+
+  private function confirm_oauth(string $action, string $label, string $title, string $body, array $args = []): void {
+    $dialog = 'pco-dlg-oauth-' . str_replace('_', '-', $action);
+    $form = $dialog . '-form';
+    $danger = !empty($args['danger']);
+    Button::render(['label' => $label, 'type' => 'button', 'variant' => $danger ? 'danger' : (string) ($args['variant'] ?? 'primary'), 'command' => 'show-modal', 'commandfor' => $dialog]);
+    $this->oauth_form($action, $label, $args + ['id' => $form, 'no_button' => true]);
+    Dialog::open($dialog, ['title' => $title, 'danger' => $danger]);
+    echo '<p>' . esc_html($body) . '</p>';
+    Dialog::actions_open();
+    Button::render(['label' => 'Cancel', 'type' => 'button', 'variant' => 'quiet', 'command' => 'close', 'commandfor' => $dialog, 'autofocus' => true]);
+    Button::render(['label' => (string) ($args['confirm'] ?? $label), 'variant' => $danger ? 'danger' : 'primary', 'form' => $form]);
+    Dialog::actions_close();
+    Dialog::close();
+  }
+
   private function screen_connection(): void {
     $s = $this->p->settings;
     $raw = $s->raw();
     $const = $s->from_constants();
+    $pat_from_const = !empty($const['app_id']) || !empty($const['app_secret']);
+    $mode = $s->auth_mode();
+    $oauth_raw = $this->p->token_store->read_raw();
+    $oauth_status = $this->p->oauth_provider->status();
+
+    Section::open('account', 'Planning Center account');
+    if ($mode === 'oauth' && is_array($oauth_raw)) {
+      $st = (string) ($oauth_status['status'] ?? TokenStore::STATUS_OK);
+      if ($st === TokenStore::STATUS_NEEDS_RECONNECT) {
+        $this->note('fix', 'Planning Center access has expired or was removed. Reconnect to resume syncing.', 'Needs reconnect');
+      } elseif ($st === TokenStore::STATUS_PAUSED_CLONE) {
+        $bound = (string) ($oauth_status['bound_home'] ?? '');
+        $pause_msg = ($oauth_status['pause_reason'] ?? '') === 'constant'
+          ? 'Planning Center OAuth is paused on this site by PCO_SYNC_OAUTH_PAUSE in wp-config.php.'
+          : 'This site is a copy of ' . ($bound !== '' ? $bound : 'another site') . '. Planning Center sync is paused here so it cannot disconnect the live site.';
+        $this->note('warn', $pause_msg, 'Sync paused (copied site)');
+        echo '<div class="asp-rule__actions">';
+        $this->oauth_form('connect', 'Connect this site separately', ['variant' => 'primary']);
+        if (($oauth_status['pause_reason'] ?? '') !== 'constant') {
+          $this->confirm_oauth(
+            'claim_site',
+            'This is the live site (it moved)',
+            'Mark this site as the live connection?',
+            'Only do this if the live site moved to this address. Doing this on a staging copy will cause staging to rotate tokens and disconnect the live site.',
+            ['variant' => 'quiet', 'confirm' => 'Mark this site as live']
+          );
+        }
+        echo '</div>';
+        echo '<p class="asp-hint">For staging copies, connecting with a Personal Access Token under Advanced is also safe and will not affect the live site.</p>';
+      } elseif ($st === TokenStore::STATUS_BROKER_UNREACHABLE) {
+        $this->note('warn', 'Could not reach the ArtSpeak connection service. Syncing will resume once it is reachable again.', 'Connection service unreachable');
+      }
+
+      $health_map = [
+        TokenStore::STATUS_OK => ['info', 'ok'],
+        TokenStore::STATUS_NEEDS_RECONNECT => ['fix', 'needs reconnect'],
+        TokenStore::STATUS_PAUSED_CLONE => ['warn', 'paused (copied site)'],
+        TokenStore::STATUS_BROKER_UNREACHABLE => ['warn', 'connection service unreachable'],
+      ];
+      [$pill_sev, $pill_label] = $health_map[$st] ?? ['warn', $st];
+      $org_label = trim((string) ($oauth_status['org_name'] ?? ''));
+      $org_sub = trim((string) ($oauth_status['org_subdomain'] ?? ''));
+      $org_desc = $org_label !== '' ? $org_label . ($org_sub !== '' ? ' (' . $org_sub . ')' : '') : 'Connected organization';
+      $this->row('Organization', $org_desc, $this->pill($pill_sev, $pill_label), $pill_sev);
+      if (($oauth_status['connected_by'] ?? '') !== '') {
+        $this->row('Connected by', (string) $oauth_status['connected_by']);
+      }
+      if (($oauth_status['connected_at'] ?? '') !== '') {
+        $this->row('Connected on', $this->when($oauth_status['connected_at']));
+      }
+      $scopes = trim((string) ($oauth_status['scope'] ?? 'groups calendar'));
+      $this->row('Scopes granted', implode(', ', preg_split('/s+/', $scopes) ?: ['groups', 'calendar']));
+      $refreshed = ($oauth_status['refreshed_at'] ?? '') !== '' ? 'Last refreshed ' . $this->when($oauth_status['refreshed_at']) . '.' : 'Renews automatically during sync.';
+      $this->row('Access renews automatically', $refreshed);
+
+      echo '<div class="asp-rule__actions">';
+      $this->action_form('test_connection', 'Test connection', ['back' => 'connection', 'variant' => 'quiet']);
+      $this->oauth_form('connect', 'Reconnect', ['variant' => $st === TokenStore::STATUS_NEEDS_RECONNECT ? 'primary' : 'quiet']);
+      $this->confirm_oauth(
+        'disconnect',
+        'Disconnect',
+        'Disconnect from Planning Center?',
+        'This revokes access with Planning Center and removes the saved tokens from this site. Imported groups and events are left alone.',
+        ['danger' => true, 'confirm' => 'Disconnect']
+      );
+      echo '</div>';
+    } elseif ($mode === 'pat' && ($s->has_pat_credentials() || $pat_from_const)) {
+      $desc = $pat_from_const
+        ? 'Connected with a Personal Access Token set in wp-config.php.'
+        : 'Connected with a Personal Access Token.';
+      $this->row('Personal Access Token', $desc, $this->pill('info', 'ok'), 'info');
+      echo '<div class="asp-rule__actions">';
+      if (!$pat_from_const) {
+        $this->oauth_form('connect', 'Switch to Connect with Planning Center', ['variant' => 'primary']);
+      }
+      $this->action_form('test_connection', 'Test connection', ['back' => 'connection', 'variant' => 'quiet']);
+      echo '</div>';
+    } else {
+      echo '<p class="asp-hint">Sign in with your church\'s Planning Center account and approve access to Groups and Calendar.</p>';
+      echo '<div class="asp-rule__actions">';
+      $this->oauth_form('connect', 'Connect with Planning Center', ['variant' => 'primary']);
+      echo '</div>';
+    }
+    Section::close();
 
     $this->form_open('connection');
-    Section::open('credentials', 'Credentials');
+    Section::open('webhook', 'Webhook');
+    $url = rest_url('planning-center/v1/webhook');
+    FieldGroup::open('', 'Webhook URL', 'In Planning Center Webhooks, add this URL for the Groups' . ($s->import_events() ? ' and Calendar' : '') . ' changes you want, then paste that subscription\'s authenticity secret below.', 'pco-webhook-url');
+    echo '<input type="url" id="pco-webhook-url" value="' . esc_attr($url) . '" readonly />';
+    FieldGroup::close();
+    $this->secret_field('webhook_secret', 'Webhook authenticity secret', 'PCO_SYNC_WEBHOOK_SECRET', $const['webhook_secret'], ($raw['webhook_secret'] ?? '') !== '');
+    Section::close();
+
+    $pat_open = ($mode === 'pat' && ($s->has_pat_credentials() || $pat_from_const));
+    Section::open('advanced', 'Advanced');
+    echo '<details' . ($pat_open ? ' open' : '') . '><summary>Advanced: use a Personal Access Token</summary>';
     echo '<p class="asp-hint">Use a Planning Center personal access token with read access to Groups' . ($s->import_events() ? ' and Calendar' : '') . '. Saved secrets are never shown again; leave a field blank to keep it.</p>';
     FieldGroup::open('', 'Application ID', $const['app_id'] ? 'Set in wp-config.php (PCO_SYNC_APP_ID).' : '', 'pco-app-id');
     if ($const['app_id']) {
@@ -318,21 +449,15 @@ final class Screens {
     }
     FieldGroup::close();
     $this->secret_field('app_secret', 'Secret', 'PCO_SYNC_SECRET', $const['app_secret'], ($raw['app_secret'] ?? '') !== '');
-    Section::close();
-
-    Section::open('webhook', 'Webhook');
-    $url = rest_url('planning-center/v1/webhook');
-    FieldGroup::open('', 'Webhook URL', 'In Planning Center Webhooks, add this URL for the Groups' . ($s->import_events() ? ' and Calendar' : '') . ' changes you want, then paste that subscription\'s authenticity secret below.', 'pco-webhook-url');
-    echo '<input type="url" id="pco-webhook-url" value="' . esc_attr($url) . '" readonly />';
-    FieldGroup::close();
-    $this->secret_field('webhook_secret', 'Webhook authenticity secret', 'PCO_SYNC_WEBHOOK_SECRET', $const['webhook_secret'], ($raw['webhook_secret'] ?? '') !== '');
+    echo '</details>';
     Section::close();
     $this->form_close();
 
-    Section::open('test', 'Test connection');
-    echo '<p class="asp-hint">Makes one small read per Planning Center app and reports whether the credentials work. Nothing is imported.</p>';
-    $this->action_form('test_connection', 'Test connection', ['back' => 'connection', 'variant' => 'quiet']);
-    Section::close();
+    if ($mode === 'oauth' && $s->has_pat_credentials() && !$pat_from_const) {
+      echo '<div class="asp-rule__actions">';
+      $this->oauth_form('use_pat', 'Use a Personal Access Token instead', ['variant' => 'quiet']);
+      echo '</div>';
+    }
   }
 
   private function secret_field(string $key, string $label, string $constant, bool $from_constant, bool $saved): void {

@@ -17,7 +17,7 @@ function mig_reset(?array $opt): void {
   if ($opt !== null) add_option(Settings::OPTION, $opt); // stored as given, like a 1.x site
 }
 
-ok('version header and constant are 2.0.0-beta.1', PCO_SYNC_VERSION === '2.0.0-beta.1' && strpos((string) file_get_contents(PCO_SYNC_FILE), 'Version: 2.0.0-beta.1') !== false);
+ok('version header and constant are 2.0.0-beta.2', PCO_SYNC_VERSION === '2.0.0-beta.2' && strpos((string) file_get_contents(PCO_SYNC_FILE), 'Version: 2.0.0-beta.2') !== false);
 
 // ---------- harvest.church-shaped 1.x settings ----------
 $harvest = ['app_id' => 'id-h', 'app_secret' => 'S-harvest', 'webhook_secret' => 'HS-harvest', 'frequency' => 'hourly', 'sync_enabled' => 0];

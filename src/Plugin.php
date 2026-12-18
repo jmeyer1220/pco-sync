@@ -3,6 +3,14 @@ namespace ArtSpeak\PcoSync;
 
 use ArtSpeak\PcoSync\Admin\App;
 use ArtSpeak\PcoSync\Api\Client;
+use ArtSpeak\PcoSync\Auth\BrokerClient;
+use ArtSpeak\PcoSync\Auth\ConnectController;
+use ArtSpeak\PcoSync\Auth\Crypto;
+use ArtSpeak\PcoSync\Auth\OAuthProvider;
+use ArtSpeak\PcoSync\Auth\PatProvider;
+use ArtSpeak\PcoSync\Auth\Provider;
+use ArtSpeak\PcoSync\Auth\RefreshLock;
+use ArtSpeak\PcoSync\Auth\TokenStore;
 use ArtSpeak\PcoSync\Source\TagMap;
 use ArtSpeak\PcoSync\Store\Cleanup;
 use ArtSpeak\PcoSync\Store\Upserter;
@@ -18,6 +26,13 @@ if (!defined('ABSPATH')) exit;
 // Builds the services once and wires the WordPress hooks. Hook names are the 1.x ones.
 final class Plugin {
   public $settings;
+  public $crypto;
+  public $token_store;
+  public $refresh_lock;
+  public $broker;
+  public $pat_provider;
+  public $oauth_provider;
+  public $connect;
   public $client;
   public $upserter;
   public $tags;
@@ -35,8 +50,24 @@ final class Plugin {
   const WEBHOOK_DEBOUNCE = 60;
 
   public function __construct() {
-    $this->settings = new Settings();
-    $this->client = new Client($this->settings);
+    $this->crypto = new Crypto();
+    $this->token_store = new TokenStore($this->crypto);
+    $this->refresh_lock = new RefreshLock();
+    $this->broker = new BrokerClient();
+    $this->settings = new Settings($this->token_store);
+    $this->pat_provider = new PatProvider($this->settings);
+    $this->oauth_provider = new OAuthProvider($this->token_store, $this->broker, $this->refresh_lock);
+    $plugin = $this;
+    $dynamic_provider = new class($plugin) implements Provider {
+      private $plugin;
+      public function __construct(Plugin $plugin) { $this->plugin = $plugin; }
+      public function authorization_header(): ?string { return $this->plugin->provider()->authorization_header(); }
+      public function mode(): string { return $this->plugin->provider()->mode(); }
+      public function is_connected(): bool { return $this->plugin->provider()->is_connected(); }
+      public function status(): array { return $this->plugin->provider()->status(); }
+      public function refresh_on_unauthorized(): bool { return $this->plugin->provider()->refresh_on_unauthorized(); }
+    };
+    $this->client = new Client($this->settings, null, null, $dynamic_provider);
     $this->upserter = new Upserter($this->settings);
     $this->tags = new Tags($this->settings, $this->client);
     $this->importer = new Importer($this->settings, $this->client, $this->upserter, $this->tags);
@@ -65,6 +96,13 @@ final class Plugin {
     // 2.0 admin screens. The five 1.x buttons (create taxonomies, manual import, tag assignment, tag import,
     // event import) are retired: Sync now and Preview changes replace them.
     $this->admin = new App($this);
+    $this->connect = new ConnectController($this->settings, $this->token_store, $this->broker, function (string $type, string $text): void {
+      $this->admin->notice($type, $text);
+    });
+  }
+
+  public function provider(): Provider {
+    return $this->settings->auth_mode() === 'oauth' ? $this->oauth_provider : $this->pat_provider;
   }
 
   // One pending run per (kind, mode, trigger); a burst of deliveries collapses into one sync.
@@ -117,8 +155,14 @@ final class Plugin {
 
   // Sync now: 2.0 queues one full run right away (background); 1.x compatible queues the 1.x import.
   public function sync_now(): string {
+    if ($this->settings->auth_mode() === 'oauth') {
+      $st = $this->provider()->status();
+      if (in_array($st['status'] ?? '', [TokenStore::STATUS_PAUSED_CLONE, TokenStore::STATUS_NEEDS_RECONNECT], true)) {
+        return (string) ($st['error_message'] ?: 'Reconnect Planning Center on the Connection screen first.');
+      }
+    }
     if (!$this->settings->has_credentials()) {
-      return 'Add the Planning Center credentials on the Connection screen first.';
+      return 'Connect to Planning Center on the Connection screen first.';
     }
     if ($this->settings->engine() !== 'v2') {
       $this->legacy_queue('manual');

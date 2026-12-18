@@ -2,6 +2,7 @@
 namespace ArtSpeak\PcoSync\Sync;
 
 use ArtSpeak\PcoSync\Api\Client;
+use ArtSpeak\PcoSync\Auth\TokenStore;
 use ArtSpeak\PcoSync\Mapping\EventMapper;
 use ArtSpeak\PcoSync\Mapping\Filters;
 use ArtSpeak\PcoSync\Mapping\GroupMapper;
@@ -47,8 +48,14 @@ final class Runner {
       'counts' => ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0, 'locked' => 0, 'trashed' => 0, 'failed' => 0],
     ];
 
+    if ($this->settings->auth_mode() === 'oauth') {
+      $st = $this->client->provider()->status();
+      if (in_array($st['status'] ?? '', [TokenStore::STATUS_PAUSED_CLONE, TokenStore::STATUS_NEEDS_RECONNECT], true)) {
+        return $this->finish('error', (string) ($st['error_message'] ?: 'Planning Center connection needs attention.'));
+      }
+    }
     if (!$this->settings->has_credentials()) {
-      return $this->finish('error', 'Missing API credentials.');
+      return $this->finish('error', $this->settings->auth_mode() === 'oauth' ? 'Not connected to Planning Center. Connect on the Connection screen.' : 'Missing API credentials.');
     }
     if (!$dry_run && !$this->state->acquire_lock()) {
       return $this->finish('locked', 'Another sync is running.');

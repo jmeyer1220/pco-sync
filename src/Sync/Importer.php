@@ -2,6 +2,7 @@
 namespace ArtSpeak\PcoSync\Sync;
 
 use ArtSpeak\PcoSync\Api\Client;
+use ArtSpeak\PcoSync\Auth\TokenStore;
 use ArtSpeak\PcoSync\Mapping\EventMapper;
 use ArtSpeak\PcoSync\Mapping\GroupMapper;
 use ArtSpeak\PcoSync\Settings;
@@ -31,6 +32,13 @@ final class Importer {
   // Queues the import jobs. Action arguments are stored in plain text, so nothing secret is passed.
   // $ignore_switch: run even when automatic sync is off (an admin's explicit Sync now).
   public function queue_all(bool $ignore_switch = false): void {
+    if ($this->settings->auth_mode() === 'oauth') {
+      $st = $this->client->provider()->status();
+      if (in_array($st['status'] ?? '', [TokenStore::STATUS_PAUSED_CLONE, TokenStore::STATUS_NEEDS_RECONNECT], true)) {
+        error_log('Planning Center Importer: ' . (string) ($st['error_message'] ?: 'OAuth connection paused or needs reconnect.'));
+        return;
+      }
+    }
     if (!$this->settings->has_credentials()) {
       error_log('Planning Center Importer: Missing API credentials.');
       return;
