@@ -225,10 +225,13 @@ final class Screens {
     $this->row('Sync', $s->sync_enabled() ? 'Webhooks and the schedule run automatically.' : 'Nothing runs automatically. Turn it on under Schedule & cleanup.', $this->pill($s->sync_enabled() ? 'info' : 'warn', $s->sync_enabled() ? 'on' : 'off'), $s->sync_enabled() ? 'info' : 'warn');
     $this->row('Preset', Presets::LABELS[$s->preset()] . ' · ' . ($s->engine() === 'v2' ? '2.0 engine' : '1.x compatible engine') . ' · groups → ' . $s->post_type_for('groups') . ($s->import_events() ? ', events → ' . $s->post_type_for('events') : ', events off'), $this->pill('site', $s->preset()));
     $hook_last = $this->p->state->cursor('webhook_last');
+    $managed_count = count($this->p->webhooks->public_subscriptions());
     if ($this->p->schedule->webhooks_on()) {
-      $this->row('Webhooks', 'Primary trigger. ' . ($hook_last ? 'Last delivery ' . $this->when($hook_last) . '.' : 'No delivery received yet.'), $this->pill('info', 'primary'));
+      $via = $managed_count > 0 ? $managed_count . ' managed' : 'manual secret';
+      $summary = 'Groups: webhooks ON (' . $via . ')' . ($s->import_events() ? ' · Events: hourly quick sync (Planning Center has no Calendar event webhooks)' : '') . '. ';
+      $this->row('Webhooks', $summary . ($hook_last ? 'Last delivery ' . $this->when($hook_last) . '.' : 'No delivery received yet.'), $this->pill('info', 'primary'));
     } else {
-      $this->row('Webhooks', $s->engine() === 'v2' ? 'Off: no webhook secret. The hourly quick sync covers changes when the schedule is on.' : 'The 1.x compatible engine imports each webhook delivery directly.', $this->pill('warn', 'off'), 'warn');
+      $this->row('Webhooks', $s->engine() === 'v2' ? 'Off. Enable automatic webhooks on the Connection screen, or rely on the hourly quick sync when the schedule is on.' : 'The 1.x compatible engine imports each webhook delivery directly.', $this->pill('warn', 'off'), 'warn');
     }
     $sched = [];
     if ($next['full']) {
@@ -394,7 +397,7 @@ final class Screens {
         $this->row('Connected on', $this->when($oauth_status['connected_at']));
       }
       $scopes = trim((string) ($oauth_status['scope'] ?? 'groups calendar'));
-      $this->row('Scopes granted', implode(', ', preg_split('/s+/', $scopes) ?: ['groups', 'calendar']));
+      $this->row('Scopes granted', implode(', ', preg_split('/\s+/', $scopes) ?: ['groups', 'calendar']));
       $refreshed = ($oauth_status['refreshed_at'] ?? '') !== '' ? 'Last refreshed ' . $this->when($oauth_status['refreshed_at']) . '.' : 'Renews automatically during sync.';
       $this->row('Access renews automatically', $refreshed);
 
@@ -421,25 +424,75 @@ final class Screens {
       $this->action_form('test_connection', 'Test connection', ['back' => 'connection', 'variant' => 'quiet']);
       echo '</div>';
     } else {
-      echo '<p class="asp-hint">Sign in with your church\'s Planning Center account and approve access to Groups and Calendar.</p>';
+      echo '<p class="asp-hint">Sign in with your church\'s Planning Center account and approve access to Groups, Calendar, and Webhooks.</p>';
       echo '<div class="asp-rule__actions">';
       $this->oauth_form('connect', 'Connect with Planning Center', ['variant' => 'primary']);
       echo '</div>';
     }
     Section::close();
 
-    $this->form_open('connection');
     Section::open('webhook', 'Webhook');
     $url = rest_url('planning-center/v1/webhook');
-    FieldGroup::open('', 'Webhook URL', 'In Planning Center Webhooks, add this URL for the Groups' . ($s->import_events() ? ' and Calendar' : '') . ' changes you want, then paste that subscription\'s authenticity secret below.', 'pco-webhook-url');
+    $managed_subs = $this->p->webhooks->public_subscriptions();
+    $has_managed = $this->p->webhooks->has_active();
+    $guard = $this->p->webhooks->guard_check();
+    $legacy_secret_set = !empty($const['webhook_secret']) || ($raw['webhook_secret'] ?? '') !== '';
+
+    if ($has_managed) {
+      $desc = count($managed_subs) . ' Planning Center subscription' . (count($managed_subs) === 1 ? '' : 's') . ' active for Groups.';
+      if ($s->import_events()) {
+        $desc .= ' Events stay on the hourly quick sync (Planning Center Calendar has no event webhooks).';
+      }
+      $this->row('Automatic webhooks', $desc, $this->pill('info', 'on'), 'info');
+      foreach ($managed_subs as $sub) {
+        $this->row((string) $sub['name'], (string) $sub['url'], $this->pill(!empty($sub['active']) ? 'info' : 'warn', !empty($sub['active']) ? 'active' : 'inactive'), !empty($sub['active']) ? 'info' : 'warn');
+      }
+    } else {
+      $desc = 'Registers this site with Planning Center for Groups changes and stores each subscription\'s authenticity secret automatically.';
+      if ($s->import_events()) {
+        $desc .= ' Events stay on the hourly quick sync (Planning Center Calendar has no event webhooks).';
+      }
+      $this->row('Automatic webhooks', $desc, $this->pill('warn', 'off'), 'warn');
+    }
+
+    if ($mode === 'oauth' && is_array($oauth_raw) && !$this->p->webhooks->oauth_has_webhooks_scope()) {
+      $this->note('warn', 'Your current Planning Center connection was authorized before Webhooks access was added. Click Reconnect above to grant Webhooks access, then enable automatic webhooks.', 'Webhooks scope needed');
+    }
+    if (!$guard['ok'] && $s->has_credentials()) {
+      $this->note('warn', (string) $guard['message'], 'Automatic webhooks paused');
+    }
+    if ($guard['ok']) {
+      echo '<div class="asp-rule__actions">';
+      if (!$has_managed) {
+        $this->action_form('webhooks_enable', 'Enable automatic webhooks', ['back' => 'connection', 'variant' => 'primary']);
+      } else {
+        $this->action_form('webhooks_enable', 'Re-sync webhooks', ['back' => 'connection', 'variant' => 'quiet']);
+        $this->confirm_action(
+          'webhooks_disable',
+          'Disable webhooks',
+          'Disable automatic webhooks?',
+          'This removes this site\'s managed webhook subscriptions in Planning Center and clears their saved secrets from WordPress.',
+          ['back' => 'connection', 'danger' => true, 'confirm' => 'Disable webhooks']
+        );
+      }
+      echo '</div>';
+    }
+
+    $manual_open = !$has_managed && $legacy_secret_set;
+    echo '<details' . ($manual_open ? ' open' : '') . '><summary>Manual webhook secret (legacy / PAT)</summary>';
+    $this->form_open('connection', 'pco-manual-webhook-form');
+    FieldGroup::open('', 'Webhook URL', 'For manual or legacy PAT setups: add this URL in Planning Center Webhooks, then paste that subscription\'s authenticity secret below.', 'pco-webhook-url');
     echo '<input type="url" id="pco-webhook-url" value="' . esc_attr($url) . '" readonly />';
     FieldGroup::close();
     $this->secret_field('webhook_secret', 'Webhook authenticity secret', 'PCO_SYNC_WEBHOOK_SECRET', $const['webhook_secret'], ($raw['webhook_secret'] ?? '') !== '');
+    $this->form_close('Save manual secret');
+    echo '</details>';
     Section::close();
 
     $pat_open = ($mode === 'pat' && ($s->has_pat_credentials() || $pat_from_const));
     Section::open('advanced', 'Advanced');
     echo '<details' . ($pat_open ? ' open' : '') . '><summary>Advanced: use a Personal Access Token</summary>';
+    $this->form_open('connection', 'pco-pat-form');
     echo '<p class="asp-hint">Use a Planning Center personal access token with read access to Groups' . ($s->import_events() ? ' and Calendar' : '') . '. Saved secrets are never shown again; leave a field blank to keep it.</p>';
     FieldGroup::open('', 'Application ID', $const['app_id'] ? 'Set in wp-config.php (PCO_SYNC_APP_ID).' : '', 'pco-app-id');
     if ($const['app_id']) {
@@ -449,9 +502,9 @@ final class Screens {
     }
     FieldGroup::close();
     $this->secret_field('app_secret', 'Secret', 'PCO_SYNC_SECRET', $const['app_secret'], ($raw['app_secret'] ?? '') !== '');
+    $this->form_close('Save credentials');
     echo '</details>';
     Section::close();
-    $this->form_close();
 
     if ($mode === 'oauth' && $s->has_pat_credentials() && !$pat_from_const) {
       echo '<div class="asp-rule__actions">';
@@ -704,12 +757,18 @@ final class Screens {
     Section::close();
 
     Section::open('webhooks', 'Webhooks');
+    $managed_count = count($this->p->webhooks->public_subscriptions());
     if ($this->p->schedule->webhooks_on()) {
       $last = $this->p->state->cursor('webhook_last');
-      $this->row('Primary trigger', 'Each delivery queues one quick sync about a minute later, so a burst of edits becomes one run. ' . ($last ? 'Last delivery ' . $this->when($last) . '.' : 'No delivery received yet.'), $this->pill('info', 'on'));
+      $via = $managed_count > 0 ? $managed_count . ' automatic subscription' . ($managed_count === 1 ? '' : 's') : 'manual secret';
+      $desc = 'Groups: webhooks ON (' . $via . '). Each delivery queues one quick sync about a minute later.'
+        . ($s->import_events() ? ' Events: hourly quick sync (Planning Center Calendar has no event webhooks).' : '')
+        . ' ' . ($last ? 'Last delivery ' . $this->when($last) . '.' : 'No delivery received yet.');
+      $this->row('Primary trigger', $desc, $this->pill('info', 'on'));
     } else {
-      $this->row('Off', $s->engine() === 'v2' ? 'Add the webhook secret on the Connection screen to make webhooks the primary trigger.' : 'The 1.x compatible engine imports each delivery directly.', $this->pill('warn', 'off'), 'warn');
+      $this->row('Off', $s->engine() === 'v2' ? 'Enable automatic webhooks (or add a manual secret) on the Connection screen to make webhooks the primary trigger for Groups.' : 'The 1.x compatible engine imports each delivery directly.', $this->pill('warn', 'off'), 'warn');
     }
+    echo '<p class="asp-hint"><a class="asp-link" href="' . esc_url(App::url('connection')) . '#webhook">Manage webhooks on Connection</a></p>';
     Section::close();
 
     Section::open('safety-net', 'Safety-net schedule');
@@ -727,7 +786,7 @@ final class Screens {
     FieldGroup::close();
     $hourly = (string) $s->get('hourly_delta', 'auto');
     echo '<div class="asp-field__label">Hourly quick sync (2.0 engine)</div>';
-    ChoiceField::render(['type' => 'radio', 'name' => 'hourly_delta', 'value' => 'auto', 'label' => 'Only when webhooks are off', 'hint' => 'Recommended.', 'checked' => $hourly === 'auto']);
+    ChoiceField::render(['type' => 'radio', 'name' => 'hourly_delta', 'value' => 'auto', 'label' => 'Automatic (recommended)', 'hint' => 'Runs hourly for Events when Events are enabled (Planning Center has no Calendar event webhooks), and for Groups when webhooks are off.', 'checked' => $hourly === 'auto']);
     ChoiceField::render(['type' => 'radio', 'name' => 'hourly_delta', 'value' => 'on', 'label' => 'Always', 'checked' => $hourly === 'on']);
     ChoiceField::render(['type' => 'radio', 'name' => 'hourly_delta', 'value' => 'off', 'label' => 'Never', 'checked' => $hourly === 'off']);
     $parts = [];

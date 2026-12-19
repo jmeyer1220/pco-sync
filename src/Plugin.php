@@ -20,6 +20,7 @@ use ArtSpeak\PcoSync\Sync\Schedule;
 use ArtSpeak\PcoSync\Sync\State;
 use ArtSpeak\PcoSync\Taxonomy\Tags;
 use ArtSpeak\PcoSync\Webhook\Controller;
+use ArtSpeak\PcoSync\Webhook\Manager as WebhookManager;
 
 if (!defined('ABSPATH')) exit;
 
@@ -38,6 +39,7 @@ final class Plugin {
   public $tags;
   public $importer;
   public $cleanup;
+  public $webhooks;
   public $webhook;
   public $admin;
   public $tag_map;
@@ -75,6 +77,7 @@ final class Plugin {
     $this->tag_map = new TagMap($this->client);
     $this->state = new State();
     $this->runner = new Runner($this->settings, $this->client, $this->upserter, $this->tag_map, $this->state);
+    $this->webhooks = new WebhookManager($this->settings, $this->client, $this->token_store);
     $this->webhook = new Controller(
       $this->settings,
       function ($kind, $item) {
@@ -89,7 +92,8 @@ final class Plugin {
       function ($kind, $id) {
         $this->state->set_cursor('webhook_last', gmdate('c'));
         $this->upserter->trash_for_source($kind, $id);
-      }
+      },
+      $this->webhooks
     );
     $this->schedule = new Schedule($this->settings);
     $this->migration = new Migration($this->settings, $this->state, $this->schedule);
@@ -98,7 +102,7 @@ final class Plugin {
     $this->admin = new App($this);
     $this->connect = new ConnectController($this->settings, $this->token_store, $this->broker, function (string $type, string $text): void {
       $this->admin->notice($type, $text);
-    });
+    }, $this->webhooks);
   }
 
   public function provider(): Provider {

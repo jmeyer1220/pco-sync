@@ -23,7 +23,7 @@ final class App {
     'schedule' => ['artspeak-pco-sync-schedule', 'Schedule & cleanup'],
     'activity' => ['artspeak-pco-sync-activity', 'Activity'],
   ];
-  const OPS = ['sync_now', 'preview', 'test_connection', 'refresh_tags', 'apply_preset', 'clear_lock', 'clear_preview', 'oauth_disconnect', 'use_pat', 'claim_site'];
+  const OPS = ['sync_now', 'preview', 'test_connection', 'refresh_tags', 'apply_preset', 'clear_lock', 'clear_preview', 'oauth_disconnect', 'use_pat', 'claim_site', 'webhooks_enable', 'webhooks_disable'];
   const PREVIEW_TTL = HOUR_IN_SECONDS;
 
   private $plugin;
@@ -216,6 +216,30 @@ final class App {
         break;
       case 'claim_site':
         $p->connect->handle_claim_site(get_current_user_id(), $post, false);
+        break;
+      case 'webhooks_enable':
+        $res = $p->webhooks->enable();
+        $p->schedule->ensure();
+        if (!empty($res['ok'])) {
+          $parts = [];
+          if (!empty($res['created'])) $parts[] = $res['created'] . ' created';
+          if (!empty($res['adopted'])) $parts[] = $res['adopted'] . ' active';
+          if (!empty($res['rotated'])) $parts[] = $res['rotated'] . ' secret rotated';
+          if (!empty($res['activated'])) $parts[] = $res['activated'] . ' reactivated';
+          $summary = $parts ? ' (' . implode(', ', $parts) . ')' : '';
+          $this->notice('ok', 'Automatic Planning Center webhooks synced' . $summary . '.');
+        } else {
+          $this->notice('error', (string) ($res['error'] ?: 'Could not enable Planning Center webhooks.'));
+        }
+        break;
+      case 'webhooks_disable':
+        $res = $p->webhooks->disable(false);
+        $p->schedule->ensure();
+        if (!empty($res['ok'])) {
+          $this->notice('ok', 'Automatic Planning Center webhooks disabled (' . (int) ($res['deleted'] ?? 0) . ' removed).');
+        } else {
+          $this->notice('error', (string) ($res['error'] ?: 'Could not disable Planning Center webhooks.'));
+        }
         break;
     }
   }

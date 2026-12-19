@@ -3,6 +3,7 @@ namespace ArtSpeak\PcoSync\Auth;
 
 use ArtSpeak\PcoSync\Admin\App;
 use ArtSpeak\PcoSync\Settings;
+use ArtSpeak\PcoSync\Webhook\Manager as WebhookManager;
 
 if (!defined('ABSPATH')) exit;
 
@@ -10,23 +11,26 @@ if (!defined('ABSPATH')) exit;
 final class ConnectController {
   const PENDING_TTL = 600;
   const JTI_TTL = 600;
-  const SCOPES = 'groups calendar';
+  const SCOPES = 'groups calendar webhooks';
 
   private $settings;
   private $store;
   private $broker;
   private $notice_fn;
+  private $webhooks;
 
   public function __construct(
     Settings $settings,
     TokenStore $store,
     BrokerClient $broker,
-    callable $notice_fn
+    callable $notice_fn,
+    ?WebhookManager $webhooks = null
   ) {
     $this->settings = $settings;
     $this->store = $store;
     $this->broker = $broker;
     $this->notice_fn = $notice_fn;
+    $this->webhooks = $webhooks;
   }
 
   public function hooks(): void {
@@ -195,6 +199,10 @@ final class ConnectController {
     $this->require_admin();
     if ($check_nonce) {
       check_admin_referer('pco_sync_oauth_disconnect');
+    }
+
+    if ($this->webhooks) {
+      $this->webhooks->disable(true);
     }
 
     $tokens = $this->store->read_tokens();

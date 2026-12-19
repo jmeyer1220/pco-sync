@@ -5,7 +5,7 @@ use ArtSpeak\PcoSync\Settings;
 
 if (!defined('ABSPATH')) exit;
 
-// POST /wp-json/planning-center/v1/webhook. Only deliveries signed with the subscription's
+// POST /wp-json/planning-center/v1/webhook. Only deliveries signed with a subscription's
 // authenticity secret (X-PCO-Webhooks-Authenticity = HMAC-SHA256 of the raw body) get past the permission check.
 final class Controller {
   const ROUTE_NAMESPACE = 'planning-center/v1';
@@ -14,12 +14,14 @@ final class Controller {
   private $settings;
   private $on_upsert;
   private $on_destroy;
+  private $manager;
 
   // $on_upsert(string $kind, array $item), $on_destroy(string $kind, string $id)
-  public function __construct(Settings $settings, callable $on_upsert, callable $on_destroy) {
+  public function __construct(Settings $settings, callable $on_upsert, callable $on_destroy, ?Manager $manager = null) {
     $this->settings = $settings;
     $this->on_upsert = $on_upsert;
     $this->on_destroy = $on_destroy;
+    $this->manager = $manager;
   }
 
   public function register_routes(): void {
@@ -31,12 +33,28 @@ final class Controller {
   }
 
   public function verify($raw_body, $signature): bool {
-    $secret = $this->settings->webhook_secret();
-    $signature = (string) $signature;
-    if ($secret === '' || $signature === '') {
+    $signature = strtolower(trim((string) $signature));
+    if ($signature === '') {
       return false;
     }
-    return hash_equals(hash_hmac('sha256', (string) $raw_body, $secret), strtolower(trim($signature)));
+
+    $secrets = $this->manager ? $this->manager->secrets() : Manager::stored_secrets();
+    $legacy = trim($this->settings->webhook_secret());
+    if ($legacy !== '') {
+      $secrets[] = $legacy;
+    }
+    $secrets = array_values(array_unique($secrets));
+    if (!$secrets) {
+      return false;
+    }
+
+    $body = (string) $raw_body;
+    foreach ($secrets as $secret) {
+      if (hash_equals(hash_hmac('sha256', $body, $secret), $signature)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public function permission(\WP_REST_Request $request) {

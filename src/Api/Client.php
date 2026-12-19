@@ -7,7 +7,7 @@ use ArtSpeak\PcoSync\Settings;
 
 if (!defined('ABSPATH')) exit;
 
-// Planning Center HTTP client: Basic auth from Settings, optional X-PCO-API-Version pin, rate-limit aware.
+// Planning Center HTTP client: auth from Provider, optional X-PCO-API-Version pin, rate-limit aware.
 // PCO documents 100 requests / 20 s per user but says never to hard-code it, so pacing reads the
 // X-PCO-API-Request-Rate-Count / -Limit headers and a 429 waits Retry-After before retrying.
 final class Client {
@@ -22,10 +22,10 @@ final class Client {
   private $provider;
   private $calls = 0;
 
-  // $transport: fn(string $url, array $args) => array|WP_Error, shaped like wp_remote_get. $sleeper: fn(int $seconds).
+  // $transport: fn(string $url, array $args) => array|WP_Error, shaped like wp_remote_request. $sleeper: fn(int $seconds).
   public function __construct(Settings $settings, ?callable $transport = null, ?callable $sleeper = null, ?Provider $provider = null) {
     $this->settings = $settings;
-    $this->transport = $transport ?: function ($url, $args) { return wp_remote_get($url, $args); };
+    $this->transport = $transport ?: function ($url, $args) { return wp_remote_request($url, $args); };
     $this->sleeper = $sleeper ?: function ($seconds) { sleep((int) $seconds); };
     $this->provider = $provider ?: new PatProvider($settings);
   }
@@ -44,6 +44,22 @@ final class Client {
   }
 
   public function get(string $url): Response {
+    return $this->request('GET', $url);
+  }
+
+  public function post(string $url, ?array $body = null): Response {
+    return $this->request('POST', $url, $body);
+  }
+
+  public function patch(string $url, array $body): Response {
+    return $this->request('PATCH', $url, $body);
+  }
+
+  public function delete(string $url): Response {
+    return $this->request('DELETE', $url);
+  }
+
+  public function request(string $method, string $url, ?array $body = null): Response {
     $auth = $this->provider->authorization_header();
     if ($auth === null) {
       $status = $this->provider->status();
@@ -55,11 +71,20 @@ final class Client {
     if ($version !== '') {
       $headers['X-PCO-API-Version'] = $version;
     }
+    $encoded_body = null;
+    if ($body !== null) {
+      $headers['Content-Type'] = 'application/json';
+      $encoded_body = wp_json_encode($body);
+    }
 
     $retried_auth = false;
     for ($attempt = 0; ; $attempt++) {
       $this->calls++;
-      $raw = call_user_func($this->transport, $url, ['headers' => $headers]);
+      $args = ['method' => strtoupper($method), 'headers' => $headers];
+      if ($encoded_body !== null) {
+        $args['body'] = $encoded_body;
+      }
+      $raw = call_user_func($this->transport, $url, $args);
       if (is_wp_error($raw)) {
         return new Response(0, null, $raw->get_error_message());
       }
@@ -85,7 +110,8 @@ final class Client {
         call_user_func($this->sleeper, 1);
       }
 
-      $data = json_decode((string) wp_remote_retrieve_body($raw), true);
+      $raw_body = (string) wp_remote_retrieve_body($raw);
+      $data = $raw_body !== '' ? json_decode($raw_body, true) : null;
       return new Response($code, is_array($data) ? $data : null);
     }
   }

@@ -20,7 +20,7 @@ final class Response {
   }
 
   public function ok(): bool {
-    return $this->error === null && $this->code === 200;
+    return $this->error === null && $this->code >= 200 && $this->code < 300;
   }
 
   // The JSON:API "data" list, or [] when absent.
