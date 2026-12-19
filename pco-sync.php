@@ -2,7 +2,7 @@
 /*
 Plugin Name: Planning Center Importer
 Description: Imports Planning Center Groups and Calendar events into WordPress posts.
-Version: 2.0.0-beta.3
+Version: 2.0.0-beta.4
 Author: ArtSpeak Creative
 Requires PHP: 7.4
 */
@@ -10,7 +10,7 @@ Requires PHP: 7.4
 if (!defined('ABSPATH')) exit;
 
 define('PCO_SYNC_FILE', __FILE__);
-define('PCO_SYNC_VERSION', '2.0.0-beta.3');
+define('PCO_SYNC_VERSION', '2.0.0-beta.4');
 
 // Include Action Scheduler library if not already included.
 // The bundled copy may sit in a versioned folder, so accept either layout.

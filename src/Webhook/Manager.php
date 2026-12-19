@@ -110,20 +110,6 @@ final class Manager {
     return trim((string) call_user_func($this->url_fn));
   }
 
-  // True when OAuth is active and the granted scope string includes 'webhooks'.
-  public function oauth_has_webhooks_scope(): bool {
-    if ($this->settings->auth_mode() !== 'oauth') {
-      return true;
-    }
-    $meta = $this->token_store->meta();
-    $scope = trim((string) ($meta['scope'] ?? ''));
-    if ($scope === '') {
-      return false;
-    }
-    $parts = preg_split('/\s+/', strtolower($scope)) ?: [];
-    return in_array('webhooks', $parts, true);
-  }
-
   // Staging / clone guardrail: refuse to register, modify, or delete PCO webhooks when this site
   // does not match the connected OAuth site URL (or is paused as a clone).
   public function guard_check(): array {
@@ -410,13 +396,12 @@ final class Manager {
     if ($res->is_transport_error()) {
       return 'Could not reach Planning Center.';
     }
-    if ($res->code === 403) {
-      return $this->settings->auth_mode() === 'oauth'
-        ? 'Planning Center refused access to Webhooks (HTTP 403). Reconnect Planning Center on this screen to grant Webhooks access.'
-        : 'Planning Center refused access to Webhooks (HTTP 403). Check that your Personal Access Token has Webhooks access.';
-    }
-    if ($res->code === 401) {
-      return 'Planning Center refused the connection (HTTP 401). Reconnect or check credentials on this screen.';
+    if ($res->code === 403 || $res->code === 401) {
+      // Webhooks v2 needs no extra OAuth scope, so a refusal here is about the PCO account or user, not the connection's scopes.
+      $who = $this->settings->auth_mode() === 'oauth'
+        ? 'the Planning Center user who connected this site'
+        : 'the owner of the Personal Access Token';
+      return "Planning Center refused access to Webhooks (HTTP {$res->code}). This usually means {$who} has not accepted Planning Center's Developer & API Terms (api.planningcenteronline.com/webhooks), or does not have permission to manage webhooks for this organization. If Test connection also fails, reconnect or check credentials on this screen.";
     }
     return "Planning Center answered HTTP {$res->code}.";
   }

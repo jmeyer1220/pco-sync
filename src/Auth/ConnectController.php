@@ -11,7 +11,8 @@ if (!defined('ABSPATH')) exit;
 final class ConnectController {
   const PENDING_TTL = 600;
   const JTI_TTL = 600;
-  const SCOPES = 'groups calendar webhooks';
+  // PCO Webhooks v2 endpoints need no OAuth scope (PCO Authentication guide; confirmed live on lifeatlsc.com).
+  const SCOPES = 'groups calendar';
 
   private $settings;
   private $store;

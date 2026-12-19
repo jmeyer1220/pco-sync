@@ -206,14 +206,57 @@ ok('staging guard: refuses disable(false) on URL mismatch with 0 API calls and p
 $st_best = $staging_mgr->disable(true);
 ok('staging guard: disable(true) during disconnect clears local option with 0 remote DELETE calls', $st_best['ok'] === true && $st_best['skipped_remote'] === true && count($staging_calls) === 0 && empty($staging_mgr->subscriptions()));
 
-// 3e. 403 error produces actionable webhooks-scope message.
+// 3e. 403 / 401 errors explain Developer Terms / permission, and never tell the user to reconnect for a webhooks scope.
 $live_calls = [];
 $forbid_transport = $make_http_log_transport(function () { return ['code' => 403, 'body' => ['errors' => [['detail' => 'Forbidden']]]]; }, $live_calls);
 $live_settings = new Settings($live_store);
 $live_oauth = new OAuthProvider($live_store, new BrokerClient(), new RefreshLock());
 $live_mgr = new Manager($live_settings, new Client($live_settings, $forbid_transport, function () {}, $live_oauth), $live_store, function () { return 'https://live.example.org/wp-json/planning-center/v1/webhook'; });
 $f_res = $live_mgr->enable();
-ok('manager enable: 403 surfaces reconnect / webhooks scope guidance', $f_res['ok'] === false && strpos($f_res['error'], '403') !== false && strpos($f_res['error'], 'Reconnect') !== false);
+ok('manager enable: 403 explains Developer Terms / permission, no webhooks-scope reconnect advice',
+  $f_res['ok'] === false && strpos($f_res['error'], '403') !== false && strpos($f_res['error'], 'Developer & API Terms') !== false
+  && stripos($f_res['error'], 'scope') === false && strpos($f_res['error'], 'grant Webhooks access') === false
+);
+
+$unauth_calls = [];
+$unauth_transport = $make_http_log_transport(function () { return ['code' => 401, 'body' => ['errors' => [['detail' => 'Unauthorized']]]]; }, $unauth_calls);
+// PAT mode: an OAuth 401 first triggers a broker token refresh, which is out of scope for this unit test.
+$GLOBALS['wp_options']['planning_center_settings'] = ['app_id' => 'pat_id', 'app_secret' => 'pat_sec'];
+$unauth_settings = new Settings($live_store);
+$unauth_mgr = new Manager($unauth_settings, new Client($unauth_settings, $unauth_transport, function () {}, new PatProvider($unauth_settings)), $live_store, function () { return 'https://live.example.org/wp-json/planning-center/v1/webhook'; });
+$u_res = $unauth_mgr->enable();
+ok('manager enable: 401 explains Developer Terms / permission, no webhooks-scope reconnect advice',
+  $u_res['ok'] === false && strpos($u_res['error'], '401') !== false && strpos($u_res['error'], 'Developer & API Terms') !== false && stripos($u_res['error'], 'scope') === false
+);
+
+// 3f. A plain 'groups calendar' OAuth token (no webhooks scope) can enable automatic webhooks.
+$GLOBALS['wp_options'] = [];
+$GLOBALS['wp_options']['planning_center_settings'] = ['auth_mode' => 'oauth'];
+$gc_store = new TokenStore(new Crypto(), function () { return 'https://live.example.org'; }, function () { return 'production'; });
+$gc_store->save_connection([
+  'access_token' => 'at_gc',
+  'refresh_token' => 'rt_gc',
+  'expires_at' => time() + 3600,
+  'scope' => 'groups calendar',
+], ['org_name' => 'Live Church']);
+$gc_calls = [];
+$gc_seq = 700;
+$gc_transport = $make_http_log_transport(function ($method, $url, $body) use (&$gc_seq) {
+  if ($method === 'GET') return ['code' => 200, 'body' => ['data' => []]];
+  if ($method === 'POST') {
+    $gc_seq++;
+    $attrs = $body['data']['attributes'] ?? [];
+    return ['code' => 201, 'body' => ['data' => ['type' => 'WebhookSubscription', 'id' => (string) $gc_seq, 'attributes' => ['name' => $attrs['name'] ?? '', 'url' => $attrs['url'] ?? '', 'active' => true, 'authenticity_secret' => 'sec_' . $gc_seq]]]];
+  }
+  return ['code' => 500, 'body' => []];
+}, $gc_calls);
+$gc_settings = new Settings($gc_store);
+$gc_oauth = new OAuthProvider($gc_store, new BrokerClient(), new RefreshLock());
+$gc_mgr = new Manager($gc_settings, new Client($gc_settings, $gc_transport, function () {}, $gc_oauth), $gc_store, function () { return 'https://live.example.org/wp-json/planning-center/v1/webhook'; });
+$gc_res = $gc_mgr->enable();
+ok('manager enable: groups calendar token registers 3 subscriptions without a webhooks scope', $gc_res['ok'] === true && $gc_res['created'] === 3 && count($gc_mgr->subscriptions()) === 3);
+ok('scope check removed: Manager has no oauth_has_webhooks_scope()', !method_exists(Manager::class, 'oauth_has_webhooks_scope'));
+ok('connect scopes: SCOPES is groups calendar (no webhooks)', \ArtSpeak\PcoSync\Auth\ConnectController::SCOPES === 'groups calendar');
 
 $GLOBALS['wp_options'] = [];
 $GLOBALS['wp_options_autoload'] = [];

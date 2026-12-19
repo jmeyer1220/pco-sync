@@ -455,9 +455,6 @@ final class Screens {
       $this->row('Automatic webhooks', $desc, $this->pill('warn', 'off'), 'warn');
     }
 
-    if ($mode === 'oauth' && is_array($oauth_raw) && !$this->p->webhooks->oauth_has_webhooks_scope()) {
-      $this->note('warn', 'Your current Planning Center connection was authorized before Webhooks access was added. Click Reconnect above to grant Webhooks access, then enable automatic webhooks.', 'Webhooks scope needed');
-    }
     if (!$guard['ok'] && $s->has_credentials()) {
       $this->note('warn', (string) $guard['message'], 'Automatic webhooks paused');
     }
